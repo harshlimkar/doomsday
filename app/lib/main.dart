@@ -2025,16 +2025,20 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                 child: const Icon(Icons.flash_on_rounded, color: Color(0xFF00E676), size: 16),
               ),
               const SizedBox(width: 8),
-              Text(
-                AppStrings.get('fdfs_title', lang),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF00E676),
-                  letterSpacing: 0.8,
+              Expanded(
+                child: Text(
+                  AppStrings.get('fdfs_title', lang),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF00E676),
+                    letterSpacing: 0.8,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -2068,19 +2072,15 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   final langName = s['language'] as String? ?? '';
                   final fmt = s['format'] as String? ?? '';
                   final plat = s['platform'] as String? ?? '';
-                  final bookingUrl = s['booking_url'] as String? ?? '';
 
                   return InkWell(
                     onTap: () {
                       HapticFeedback.lightImpact();
-                      if (bookingUrl.isNotEmpty) {
-                        launchBookingUrl(bookingUrl);
-                      }
                       showBookingDetailModal(context, s, cinema);
                     },
                     borderRadius: BorderRadius.circular(14),
                     child: Container(
-                      width: 156,
+                      width: 176,
                       margin: const EdgeInsets.only(right: 10),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -2099,23 +2099,19 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.wb_sunny_rounded, color: Color(0xFFFFB300), size: 13),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    time,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w900,
-                                      color: Color(0xFF00E676),
-                                    ),
-                                  ),
-                                ],
+                              const Icon(Icons.wb_sunny_rounded, color: Color(0xFFFFB300), size: 13),
+                              const SizedBox(width: 4),
+                              Text(
+                                time,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF00E676),
+                                ),
                               ),
-                              _buildPlatformBadge(plat, 12),
+                              const Spacer(),
+                              _buildPlatformBadge(plat, 11, compact: true),
                             ],
                           ),
                           const SizedBox(height: 6),
@@ -2551,14 +2547,14 @@ class CinemaCard extends StatelessWidget {
   }
 }
 
-Widget _buildPlatformBadge(String platform, double size) {
+Widget _buildPlatformBadge(String platform, double size, {bool compact = false}) {
   final isDistrict = platform.toLowerCase().contains('district');
   final asset = isDistrict ? 'assets/district_logo.png' : 'assets/bms_logo.png';
-  final label = isDistrict ? 'DISTRICT' : 'BOOKMYSHOW';
+  final label = compact ? (isDistrict ? 'DISTRICT' : 'BMS') : (isDistrict ? 'DISTRICT' : 'BOOKMYSHOW');
   final color = isDistrict ? const Color(0xFF3B82F6) : const Color(0xFFE53935);
 
   return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 5, vertical: 2),
     decoration: BoxDecoration(
       color: color.withValues(alpha: 0.15),
       borderRadius: BorderRadius.circular(4),
@@ -2571,14 +2567,14 @@ Widget _buildPlatformBadge(String platform, double size) {
           borderRadius: BorderRadius.circular(2),
           child: Image.asset(asset, width: size, height: size, fit: BoxFit.contain),
         ),
-        const SizedBox(width: 4),
+        const SizedBox(width: 3),
         Text(
           label,
           style: TextStyle(
             fontSize: 9,
             fontWeight: FontWeight.w800,
             color: color,
-            letterSpacing: 0.4,
+            letterSpacing: 0.3,
           ),
         ),
       ],
