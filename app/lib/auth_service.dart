@@ -1,10 +1,17 @@
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthService {
-  static const String adminPhone = '9445314998';
+  // Loaded dynamically from .env — NEVER hardcoded in source
+  static String get adminPhone => (dotenv.env['ADMIN_PHONE'] ?? '').trim();
+
+  static bool isAdminPhone(String phone) {
+    final expected = adminPhone;
+    return expected.isNotEmpty && phone.trim() == expected;
+  }
 
   static Future<Map<String, String>?> getLoggedInUser() async {
     final prefs = await SharedPreferences.getInstance();

@@ -260,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     _phoneCtrl.addListener(() {
       final text = _phoneCtrl.text.trim();
-      final isAdmin = text == AuthService.adminPhone;
+      final isAdmin = AuthService.isAdminPhone(text);
       if (isAdmin != _isAdminPhone) {
         setState(() => _isAdminPhone = isAdmin);
       }
@@ -779,7 +779,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
         cinema: _alertCinema ?? 'Casino Cinemas (Pure RGB Laser)',
         showtime: _alertShowtime ?? '11:00 PM',
         format: _alertFormat ?? 'ATMOS X RGB',
-        url: _alertBookingUrl ?? 'https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735',
+        url: _alertBookingUrl ?? (dotenv.env['DEFAULT_BOOKING_URL'] ?? ''),
       );
     }
   }
@@ -1018,6 +1018,65 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       ),
                     ),
                   ),
+                  if (widget.user['role'] == 'admin') ...[
+                    const SizedBox(height: 10),
+                    InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openAdminPanel();
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00E676).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4)),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.admin_panel_settings, color: Color(0xFF00E676), size: 20),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Admin Control Panel',
+                                style: TextStyle(color: Color(0xFF00E676), fontSize: 13, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            Icon(Icons.arrow_forward_ios, color: Color(0xFF00E676), size: 12),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onSignOut();
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.redAccent.withValues(alpha: 0.25)),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.logout, color: Colors.redAccent, size: 20),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Sign Out',
+                              style: TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
             );
@@ -1249,7 +1308,6 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     final lang = widget.langCode;
-    final isAdmin = widget.user['role'] == 'admin';
 
     return Scaffold(
       backgroundColor: const Color(0xFF08090C),
@@ -1287,117 +1345,112 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
                   child: Column(
                     children: [
-                      // Top Row: Title + Action Controls (No Overlap)
+                      // Top Row: Title + Action Controls (Streamlined, No Overlap)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          // App Branding with Logo and Smaller Title
+                          // App Branding with Logo and Title
                           Row(
                             children: [
                               Container(
-                                width: 28,
-                                height: 28,
+                                width: 34,
+                                height: 34,
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.6), width: 1.0),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: const Color(0xFF00E676), width: 1.2),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: const Color(0xFF00E676).withValues(alpha: 0.3),
-                                      blurRadius: 8,
+                                      color: const Color(0xFF00E676).withValues(alpha: 0.35),
+                                      blurRadius: 10,
                                     ),
                                   ],
                                 ),
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(7),
+                                  borderRadius: BorderRadius.circular(9),
                                   child: Image.asset('assets/app_logo.png', fit: BoxFit.cover),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                AppStrings.get('app_title', lang),
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: 0.2,
-                                ),
+                              const SizedBox(width: 10),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    AppStrings.get('app_title', lang),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                      letterSpacing: 0.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 5,
+                                        height: 5,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Color(0xFF00E676),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'CHENNAI • 17 DEC 2026',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: const Color(0xFF00E676).withValues(alpha: 0.9),
+                                          letterSpacing: 0.4,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ],
                           ),
 
-                          // Right Actions Group
+                          // Right Actions Group (3 sleek, balanced controls)
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              // Admin Shield Button (if admin)
-                              if (isAdmin) ...[
-                                IconButton(
-                                  tooltip: AppStrings.get('admin_panel', lang),
-                                  visualDensity: VisualDensity.compact,
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: const Color(0xFF00E676).withValues(alpha: 0.18),
-                                    foregroundColor: const Color(0xFF00E676),
-                                    padding: const EdgeInsets.all(6),
-                                  ),
-                                  onPressed: _openAdminPanel,
-                                  icon: const Icon(Icons.admin_panel_settings, size: 18),
-                                ),
-                                const SizedBox(width: 5),
-                              ],
-
                               // Language Toggle Pill
                               InkWell(
                                 onTap: widget.onToggleLang,
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(20),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFF14171E),
-                                    borderRadius: BorderRadius.circular(8),
+                                    borderRadius: BorderRadius.circular(20),
                                     border: Border.all(color: const Color(0xFF232733)),
                                   ),
                                   child: Text(
                                     lang == 'en' ? 'தமிழ்' : 'EN',
                                     style: const TextStyle(
                                       fontSize: 11,
-                                      fontWeight: FontWeight.w800,
+                                      fontWeight: FontWeight.w900,
                                       color: Color(0xFF00E676),
                                     ),
                                   ),
                                 ),
                               ),
 
-                              const SizedBox(width: 5),
-
-                              // Settings Gear Button
-                              InkWell(
-                                onTap: _showSettingsSheet,
-                                borderRadius: BorderRadius.circular(8),
-                                child: Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF14171E),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: const Color(0xFF232733)),
-                                  ),
-                                  child: const Icon(Icons.settings, size: 15, color: Color(0xFF00E676)),
-                                ),
-                              ),
-
-                              const SizedBox(width: 5),
+                              const SizedBox(width: 6),
 
                               // Music On / Off Button
                               InkWell(
                                 onTap: _handleMusicToggle,
-                                borderRadius: BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(20),
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 200),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                   decoration: BoxDecoration(
                                     color: _alarmActive ? Colors.redAccent : const Color(0xFF14171E),
-                                    borderRadius: BorderRadius.circular(8),
+                                    borderRadius: BorderRadius.circular(20),
                                     border: Border.all(
-                                      color: _alarmActive ? Colors.redAccent : const Color(0xFF232733),
+                                      color: _alarmActive ? Colors.redAccent : const Color(0xFF00E676).withValues(alpha: 0.35),
                                     ),
                                     boxShadow: _alarmActive
                                         ? [
@@ -1414,7 +1467,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                                     children: [
                                       Icon(
                                         _alarmActive ? Icons.volume_off_rounded : Icons.notifications_active_outlined,
-                                        size: 14,
+                                        size: 13,
                                         color: _alarmActive ? Colors.white : const Color(0xFF00E676),
                                       ),
                                       const SizedBox(width: 4),
@@ -1432,18 +1485,21 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                                 ),
                               ),
 
-                              const SizedBox(width: 3),
+                              const SizedBox(width: 6),
 
-                              // Logout Button
-                              IconButton(
-                                tooltip: 'Sign Out',
-                                visualDensity: VisualDensity.compact,
-                                style: IconButton.styleFrom(
-                                  foregroundColor: Colors.white54,
-                                  padding: const EdgeInsets.all(6),
+                              // Menu Button (Settings, Guide, Admin, Sign Out)
+                              InkWell(
+                                onTap: _showSettingsSheet,
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  padding: const EdgeInsets.all(7),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14171E),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: const Color(0xFF232733)),
+                                  ),
+                                  child: const Icon(Icons.tune_rounded, size: 16, color: Colors.white70),
                                 ),
-                                onPressed: widget.onSignOut,
-                                icon: const Icon(Icons.logout, size: 17),
                               ),
                             ],
                           ),
@@ -1452,49 +1508,38 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
                       const SizedBox(height: 8),
 
-                      // Sub-Bar: Live Badge, Location/Date, Platform Indicators
+                      // Sub-Bar: Live Badge & Platform Indicators
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(color: const Color(0xFF00E676), width: 0.8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF00E676).withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35), width: 0.8),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.radar, color: Color(0xFF00E676), size: 12),
+                                SizedBox(width: 5),
+                                Text(
+                                  'RADAR ACTIVE • 30S SCAN',
+                                  style: TextStyle(
+                                    color: Color(0xFF00E676),
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.6,
+                                  ),
                                 ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.fiber_manual_record, color: Color(0xFF00E676), size: 6),
-                                    SizedBox(width: 3),
-                                    Text(
-                                      'LIVE 30S',
-                                      style: TextStyle(
-                                        color: Color(0xFF00E676),
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 0.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Icon(Icons.location_on, size: 12, color: Color(0xFF00E676)),
-                              const SizedBox(width: 3),
-                              Text(
-                                AppStrings.get('subtitle', lang),
-                                style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w500),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           Row(
                             children: [
                               _buildMiniPlatformDot('District', const Color(0xFF3B82F6)),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 10),
                               _buildMiniPlatformDot('BookMyShow', const Color(0xFFE53935)),
                             ],
                           ),
@@ -1608,7 +1653,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   child: TextField(
                     controller: _searchCtrl,
                     onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                     decoration: InputDecoration(
                       hintText: AppStrings.get('search_hint', lang),
                       hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
@@ -1623,20 +1668,20 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                             )
                           : null,
                       filled: true,
-                      fillColor: Colors.black.withValues(alpha: 0.38),
+                      fillColor: Colors.black.withValues(alpha: 0.50),
                       isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
                       ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: const Color(0xFF00E676).withValues(alpha: 0.2)),
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF00E676)),
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Color(0xFF00E676), width: 1.5),
                       ),
                     ),
                   ),
@@ -1649,31 +1694,31 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   child: Row(
                     children: [
-                      _buildFilterChip('All Languages', _selectedLangFilter == 'all', () {
+                      _buildFilterChip(AppStrings.get('all_languages', lang), _selectedLangFilter == 'all', () {
                         setState(() => _selectedLangFilter = 'all');
                       }),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       _buildFilterChip('Tamil', _selectedLangFilter == 'Tamil', () {
                         setState(() => _selectedLangFilter = 'Tamil');
                       }),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       _buildFilterChip('English', _selectedLangFilter == 'English', () {
                         setState(() => _selectedLangFilter = 'English');
                       }),
                       const SizedBox(width: 12),
-                      Container(width: 1, height: 18, color: const Color(0xFF2A2E3A)),
+                      Container(width: 1, height: 20, color: const Color(0xFF2A2E3A)),
                       const SizedBox(width: 12),
-                      _buildFilterChip('All Platforms', _selectedPlatform == 'all', () {
+                      _buildFilterChip(AppStrings.get('all_platforms', lang), _selectedPlatform == 'all', () {
                         setState(() => _selectedPlatform = 'all');
                       }),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       _buildFilterChip('District', _selectedPlatform == 'district', () {
                         setState(() => _selectedPlatform = 'district');
-                      }),
-                      const SizedBox(width: 6),
+                      }, dotColor: const Color(0xFF3B82F6)),
+                      const SizedBox(width: 8),
                       _buildFilterChip('BookMyShow', _selectedPlatform == 'bookmyshow', () {
                         setState(() => _selectedPlatform = 'bookmyshow');
-                      }),
+                      }, dotColor: const Color(0xFFE53935)),
                     ],
                   ),
                 ),
@@ -1858,33 +1903,55 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     );
   }
 
-  Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap) {
+  Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap, {Color? dotColor}) {
     return InkWell(
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
       },
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(20),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFF00E676).withValues(alpha: 0.22)
-              : Colors.black.withValues(alpha: 0.38),
-          borderRadius: BorderRadius.circular(10),
+              ? const Color(0xFF00E676).withValues(alpha: 0.20)
+              : Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isSelected ? const Color(0xFF00E676) : Colors.white.withValues(alpha: 0.12),
-            width: isSelected ? 1.2 : 0.8,
+            width: isSelected ? 1.4 : 0.8,
           ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF00E676).withValues(alpha: 0.25),
+                    blurRadius: 8,
+                  )
+                ]
+              : null,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-            color: isSelected ? const Color(0xFF00E676) : Colors.white70,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dotColor != null) ...[
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
+                color: isSelected ? const Color(0xFF00E676) : Colors.white70,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1896,31 +1963,38 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
       padding: const EdgeInsets.all(14),
       borderRadius: 18,
       blur: 16,
-      opacity: 0.38,
-      tintColor: const Color(0xFF071210),
-      borderColor: const Color(0xFF00E676).withValues(alpha: 0.5),
+      opacity: 0.42,
+      tintColor: const Color(0xFF071410),
+      borderColor: const Color(0xFF00E676).withValues(alpha: 0.45),
       borderWidth: 1.2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(Icons.stars_rounded, color: Color(0xFF00E676), size: 20),
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF00E676).withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.flash_on_rounded, color: Color(0xFF00E676), size: 16),
+              ),
               const SizedBox(width: 8),
               Text(
                 AppStrings.get('fdfs_title', lang),
                 style: const TextStyle(
-                  fontSize: 14,
+                  fontSize: 13,
                   fontWeight: FontWeight.w900,
                   color: Color(0xFF00E676),
-                  letterSpacing: 0.6,
+                  letterSpacing: 0.8,
                 ),
               ),
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF00E676),
+                  color: const Color(0xFFFFB300),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: const Text(
@@ -1950,48 +2024,89 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   final langName = s['language'] as String? ?? '';
                   final fmt = s['format'] as String? ?? '';
                   final plat = s['platform'] as String? ?? '';
+                  final bookingUrl = s['booking_url'] as String? ?? '';
 
-                  return Container(
-                    width: 150,
-                    margin: const EdgeInsets.only(right: 10),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.35),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              time,
-                              style: const TextStyle(
-                                fontSize: 14,
+                  return InkWell(
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      if (bookingUrl.isNotEmpty) {
+                        launchBookingUrl(bookingUrl);
+                      }
+                      showBookingDetailModal(context, s, cinema);
+                    },
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      width: 156,
+                      margin: const EdgeInsets.only(right: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35), width: 1.1),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.3),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.wb_sunny_rounded, color: Color(0xFFFFB300), size: 13),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    time,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF00E676),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              _buildPlatformBadge(plat, 12),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            shortCinema,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '$langName • $fmt',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10, color: Colors.white60, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'BOOK NOW ↗',
+                              style: TextStyle(
+                                fontSize: 9,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF00E676),
+                                letterSpacing: 0.3,
                               ),
                             ),
-                            _buildPlatformBadge(plat, 12),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          shortCinema,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$langName • $fmt',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10, color: Colors.white54),
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 }).toList(),
@@ -2003,7 +2118,139 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   }
 }
 
-// ── 3. Cinema Card (Grouped Shows matching user reference screenshot) ──────
+// ── Top-Level Booking Modal Sheet ──────────────────────────────────────────
+
+void showBookingDetailModal(BuildContext context, Map<String, dynamic> show, String cinemaName) {
+  final showtime = show['showtime'] as String? ?? '';
+  final lang = show['language'] as String? ?? '';
+  final fmt = show['format'] as String? ?? '';
+  final plat = show['platform'] as String? ?? '';
+  final bookingUrl = show['booking_url'] as String? ?? '';
+  final isDistrict = plat.toLowerCase().contains('district');
+  final brandColor = isDistrict ? const Color(0xFF3B82F6) : const Color(0xFFE53935);
+  final brandName = isDistrict ? 'DISTRICT' : 'BOOKMYSHOW';
+
+  showModalBottomSheet(
+    context: context,
+    backgroundColor: const Color(0xFF10131A),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (ctx) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4)),
+                  ),
+                  child: const Text(
+                    'AVENGERS: DOOMSDAY',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF00E676),
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                _buildPlatformBadge(plat, 14),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              cinemaName,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                height: 1.25,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.white12),
+                  ),
+                  child: Text(
+                    showtime,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF00E676),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$lang • $fmt',
+                  style: const TextStyle(fontSize: 13, color: Colors.white70, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Opens ticket booking directly in your installed app or browser.',
+              style: TextStyle(fontSize: 12, color: Colors.white54),
+            ),
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: brandColor,
+                  foregroundColor: Colors.white,
+                  elevation: 4,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: () {
+                  HapticFeedback.heavyImpact();
+                  if (bookingUrl.isNotEmpty) {
+                    launchBookingUrl(bookingUrl);
+                  }
+                  Navigator.pop(ctx);
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(
+                  'OPEN IN $brandName',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, letterSpacing: 0.5),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+// ── 3. Cinema Card (Grouped Shows with Marvel Tactical Ticket Styling) ──────
 
 class CinemaCard extends StatelessWidget {
   final String cinemaName;
@@ -2033,14 +2280,29 @@ class CinemaCard extends StatelessWidget {
 
     final firstShow = sortedShows.first;
     final platform = firstShow['platform'] as String? ?? 'district';
-    final areaPart = cinemaName.contains(',') ? cinemaName.split(',').sublist(1).join(',').trim() : 'Chennai';
+
+    // Parse clean primary cinema name and technical details
+    final String cleanCinema;
+    final String cleanDetails;
+    if (cinemaName.contains('(')) {
+      final parts = cinemaName.split('(');
+      cleanCinema = parts[0].trim();
+      cleanDetails = parts[1].replaceAll(')', '').trim();
+    } else if (cinemaName.contains(',')) {
+      final parts = cinemaName.split(',');
+      cleanCinema = parts[0].trim();
+      cleanDetails = parts.sublist(1).join(', ').trim();
+    } else {
+      cleanCinema = cinemaName;
+      cleanDetails = 'Chennai • ${AppStrings.get('non_cancellable', langCode)}';
+    }
 
     return GlassContainer(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
       borderRadius: 18,
       blur: 16,
-      opacity: 0.38,
+      opacity: 0.40,
       tintColor: const Color(0xFF0C1018),
       borderColor: isFavorite
           ? const Color(0xFF00E676).withValues(alpha: 0.6)
@@ -2049,18 +2311,18 @@ class CinemaCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Cinema Header Row: Logo Avatar + Name & Location + Favorite Button
+          // Cinema Header Row: Logo Avatar + Clean Name & Details + Favorite Button
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Theater Brand Avatar (Circular Glass)
+              // Theater Brand Avatar (Glass Squircle)
               Container(
-                width: 44,
-                height: 44,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.black.withValues(alpha: 0.35),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                  borderRadius: BorderRadius.circular(12),
+                  color: Colors.black.withValues(alpha: 0.45),
+                  border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.3)),
                 ),
                 child: Center(
                   child: Text(
@@ -2069,6 +2331,7 @@ class CinemaCard extends StatelessWidget {
                       color: Color(0xFF00E676),
                       fontWeight: FontWeight.w900,
                       fontSize: 13,
+                      letterSpacing: 0.5,
                     ),
                   ),
                 ),
@@ -2076,13 +2339,13 @@ class CinemaCard extends StatelessWidget {
 
               const SizedBox(width: 12),
 
-              // Title & Area
+              // Title & Technical Details
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      cinemaName,
+                      cleanCinema,
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -2097,7 +2360,7 @@ class CinemaCard extends StatelessWidget {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            '$areaPart • ${AppStrings.get('non_cancellable', langCode)}',
+                            cleanDetails,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 11, color: Colors.white54),
@@ -2124,7 +2387,7 @@ class CinemaCard extends StatelessWidget {
 
           const SizedBox(height: 12),
 
-          // ── Horizontal Scroll of Rounded Showtime Buttons matching Reference Screenshot ──
+          // ── Horizontal Scroll of Showtime Buttons Styled as Ticket Tokens ──
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),
@@ -2169,7 +2432,7 @@ class CinemaCard extends StatelessWidget {
         if (bookingUrl.isNotEmpty) {
           launchBookingUrl(bookingUrl);
         }
-        _showBookingModal(context, show);
+        showBookingDetailModal(context, show, cinemaName);
       },
       borderRadius: BorderRadius.circular(12),
       child: Column(
@@ -2179,7 +2442,7 @@ class CinemaCard extends StatelessWidget {
             constraints: const BoxConstraints(minWidth: 88),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.38),
+              color: Colors.black.withValues(alpha: 0.42),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: borderColor, width: 1.2),
             ),
@@ -2220,7 +2483,7 @@ class CinemaCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          // Subtitle line below pill (Matching reference "MS INFINITY 3D", "Tamil • 2D")
+          // Subtitle line below pill
           Text(
             avail > 0 && avail <= 30
                 ? '$avail left'
@@ -2241,89 +2504,6 @@ class CinemaCard extends StatelessWidget {
     if (cinema.contains('EGA')) return 'EGA';
     if (cinema.contains('PVR')) return 'PVR AUDI';
     return fmt.isNotEmpty ? fmt.toUpperCase() : 'STANDARD';
-  }
-
-  void _showBookingModal(BuildContext context, Map<String, dynamic> show) {
-    final showtime = show['showtime'] as String? ?? '';
-    final lang = show['language'] as String? ?? '';
-    final fmt = show['format'] as String? ?? '';
-    final plat = show['platform'] as String? ?? '';
-    final bookingUrl = show['booking_url'] as String? ?? '';
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF12141A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white24,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      cinemaName,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-                    ),
-                  ),
-                  _buildPlatformBadge(plat, 14),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Showtime: $showtime ($lang • $fmt)',
-                style: const TextStyle(fontSize: 14, color: Color(0xFF00E676), fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Tap to open booking page directly in your browser.',
-                style: TextStyle(fontSize: 12, color: Colors.white60),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF00E676),
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: () {
-                    if (bookingUrl.isNotEmpty) {
-                      launchBookingUrl(bookingUrl);
-                    }
-                    Navigator.pop(ctx);
-                  },
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: Text(
-                    'Book on ${plat.toUpperCase()}',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
   }
 }
 
@@ -2498,7 +2678,7 @@ class AdminDashboardScreen extends StatelessWidget {
                     final name = data['name'] as String? ?? '—';
                     final phone = data['phone'] as String? ?? '—';
                     final role = data['role'] as String? ?? 'user';
-                    final isAdminUser = role == 'admin' || phone == AuthService.adminPhone;
+                    final isAdminUser = role == 'admin' || AuthService.isAdminPhone(phone);
 
                     return Container(
                       padding: const EdgeInsets.all(12),

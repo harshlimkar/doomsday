@@ -4,6 +4,7 @@ for Avengers: Doomsday in Chennai (2026-12-17) and pushes available showtimes
 to Firestore in project avengers-doomsday-mcu.
 """
 
+import os
 import hashlib
 import json
 import logging
@@ -14,15 +15,18 @@ from bs4 import BeautifulSoup
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger(__name__)
 
-PROJECT_ID = "avengers-doomsday-mcu"
-DISTRICT_URLS = [
-    # English (Format ID: Mm5dpqTqJz)
+PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "avengers-doomsday-mcu")
+DISTRICT_URL_EN = os.environ.get(
+    "DISTRICT_URL_EN",
     "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=Mm5dpqTqJz&fromdate=2026-12-17",
-    # Tamil (Format ID: chjP5dFQh1)
+)
+DISTRICT_URL_TA = os.environ.get(
+    "DISTRICT_URL_TA",
     "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=chjP5dFQh1&fromdate=2026-12-17",
-]
+)
+DISTRICT_URLS = [DISTRICT_URL_EN, DISTRICT_URL_TA]
 DISTRICT_URL = DISTRICT_URLS[0]
-TICKETRADAR_URL = "https://ticketradar.in/f/avengers-doomsday/chennai"
+TICKETRADAR_URL = os.environ.get("TICKETRADAR_URL", "https://ticketradar.in/f/avengers-doomsday/chennai")
 TARGET_DATE = "2026-12-17"
 HEADERS = {
     "User-Agent": (

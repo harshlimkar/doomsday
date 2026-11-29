@@ -39,7 +39,7 @@ The system polls authorized booking feeds from **District.in** (both English and
 - User profile is saved to Firestore under `/users/{phoneNumber}` and cached locally via `SharedPreferences`.
 
 ### 5. Secure Admin Access and User Management
-- **Authorized Admin Number:** `9445314998`
+- **Authorized Admin Number:** Configurable via `.env` (`ADMIN_PHONE`) and verified server-side.
 - **Dynamic Password Prompt:** Entering the authorized admin phone number dynamically reveals the "Admin Security Password" input field.
 - **Server-Side Verification:** The admin password is never hardcoded in client source code or committed to repositories. Authentication uses a server-managed SHA-256 salted hash stored in Firestore `/admin_auth/credentials`.
 - **Admin Dashboard:** Authorized administrators can view registered users (names, phone numbers, registration timestamps), manage user accounts, and view live monitoring statistics. Normal users are strictly blocked from accessing admin functions.
