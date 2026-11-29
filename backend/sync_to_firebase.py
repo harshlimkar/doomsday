@@ -15,10 +15,13 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger(__name__)
 
 PROJECT_ID = "avengers-doomsday-mcu"
-DISTRICT_URL = (
-    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735"
-    "?frmtid=Mm5dpqTqJz&fromdate=2026-12-17"
-)
+DISTRICT_URLS = [
+    # English (Format ID: Mm5dpqTqJz)
+    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=Mm5dpqTqJz&fromdate=2026-12-17",
+    # Tamil (Format ID: chjP5dFQh1)
+    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=chjP5dFQh1&fromdate=2026-12-17",
+]
+DISTRICT_URL = DISTRICT_URLS[0]
 TICKETRADAR_URL = "https://ticketradar.in/f/avengers-doomsday/chennai"
 TARGET_DATE = "2026-12-17"
 HEADERS = {
@@ -41,61 +44,62 @@ def get_token() -> str:
 
 
 def scrape_district(client: httpx.Client) -> list[dict]:
-    log.info("Scraping District.in...")
-    try:
-        r = client.get(DISTRICT_URL)
-        r.raise_for_status()
-    except Exception as e:
-        log.error("District fetch error: %s", e)
-        return []
-
-    soup = BeautifulSoup(r.text, "html.parser")
-    tag = soup.find("script", id="__NEXT_DATA__")
-    if not tag or not tag.string:
-        return []
-
-    data = json.loads(tag.string)
-    sessions_dict = (
-        data.get("props", {})
-        .get("pageProps", {})
-        .get("data", {})
-        .get("serverState", {})
-        .get("movieSessions", {})
-    )
-
+    log.info("Scraping District.in (English & Tamil)...")
     results = []
-    for _, group in sessions_dict.items():
-        for cinema in group.get("arrangedSessions", []):
-            cinema_name = cinema.get("entityName") or "Unknown Cinema"
-            url_slug = cinema.get("entityUrl", "")
-            booking_url = f"https://www.district.in{url_slug}" if url_slug else DISTRICT_URL
+    for url in DISTRICT_URLS:
+        try:
+            r = client.get(url)
+            r.raise_for_status()
+        except Exception as e:
+            log.error("District fetch error for %s: %s", url, e)
+            continue
 
-            for s in cinema.get("sessions", []):
-                avail = s.get("avail", 0)
-                seat_status = s.get("seatStatus", "")
-                disabled = s.get("disableClick", True)
+        soup = BeautifulSoup(r.text, "html.parser")
+        tag = soup.find("script", id="__NEXT_DATA__")
+        if not tag or not tag.string:
+            continue
 
-                if (avail > 0 or not disabled) and seat_status not in ["Sold Out", "Housefull"]:
-                    showtime = s.get("showTimeText") or s.get("showTimeLocal", "Unknown")
-                    lang = s.get("lang") or "English"
-                    fmt = s.get("scrnFmt") or "2D"
-                    doc_id = make_doc_id("district", cinema_name, TARGET_DATE, showtime, lang, fmt)
+        data = json.loads(tag.string)
+        sessions_dict = (
+            data.get("props", {})
+            .get("pageProps", {})
+            .get("data", {})
+            .get("serverState", {})
+            .get("movieSessions", {})
+        )
 
-                    results.append({
-                        "doc_id": doc_id,
-                        "platform": "district",
-                        "cinema": cinema_name,
-                        "date": TARGET_DATE,
-                        "showtime": showtime,
-                        "language": lang,
-                        "format": fmt,
-                        "status": "available",
-                        "available_seats": avail,
-                        "seat_status": seat_status,
-                        "booking_url": booking_url,
-                        "detected_at": datetime.now(timezone.utc).isoformat(),
-                    })
-    log.info("District: found %d available shows", len(results))
+        for _, group in sessions_dict.items():
+            for cinema in group.get("arrangedSessions", []):
+                cinema_name = cinema.get("data", {}).get("name") or cinema.get("entityName") or "Unknown Cinema"
+                url_slug = cinema.get("entityUrl", "")
+                booking_url = f"https://www.district.in{url_slug}" if url_slug else url
+
+                for s in cinema.get("sessions", []):
+                    avail = s.get("avail", 0)
+                    seat_status = s.get("seatStatus", "")
+                    disabled = s.get("disableClick", True)
+
+                    if (avail > 0 or not disabled) and seat_status not in ["Sold Out", "Housefull"]:
+                        showtime = s.get("showTimeText") or s.get("showTimeLocal", "Unknown")
+                        lang = s.get("lang") or "English"
+                        fmt = s.get("scrnFmt") or "2D"
+                        doc_id = make_doc_id("district", cinema_name, TARGET_DATE, showtime, lang, fmt)
+
+                        results.append({
+                            "doc_id": doc_id,
+                            "platform": "district",
+                            "cinema": cinema_name,
+                            "date": TARGET_DATE,
+                            "showtime": showtime,
+                            "language": lang,
+                            "format": fmt,
+                            "status": "available",
+                            "available_seats": avail,
+                            "seat_status": seat_status,
+                            "booking_url": booking_url,
+                            "detected_at": datetime.now(timezone.utc).isoformat(),
+                        })
+    log.info("District: found %d available shows across all formats", len(results))
     return results
 
 

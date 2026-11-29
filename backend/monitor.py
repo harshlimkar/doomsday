@@ -30,10 +30,13 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # ── Config ────────────────────────────────────────────────────────────────────
-DISTRICT_URL = (
-    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735"
-    "?frmtid=Mm5dpqTqJz&fromdate=2026-12-17"
-)
+DISTRICT_URLS = [
+    # English (Format ID: Mm5dpqTqJz)
+    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=Mm5dpqTqJz&fromdate=2026-12-17",
+    # Tamil (Format ID: chjP5dFQh1)
+    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=chjP5dFQh1&fromdate=2026-12-17",
+]
+DISTRICT_URL = DISTRICT_URLS[0]
 TICKETRADAR_URL = "https://ticketradar.in/f/avengers-doomsday/chennai"
 POLL_INTERVAL_SECONDS = 30          # Only poll every 60 s
 TARGET_DATE = "2026-12-17"
@@ -140,7 +143,7 @@ def parse_district_showtimes(html: str) -> list[dict]:
             for _, session_group in sessions_dict.items():
                 arranged_cinemas = session_group.get("arrangedSessions", [])
                 for cinema_data in arranged_cinemas:
-                    cinema_name = cinema_data.get("entityName") or "Unknown Cinema"
+                    cinema_name = cinema_data.get("data", {}).get("name") or cinema_data.get("entityName") or "Unknown Cinema"
                     cinema_url_slug = cinema_data.get("entityUrl", "")
                     cinema_booking_url = f"https://www.district.in{cinema_url_slug}" if cinema_url_slug else DISTRICT_URL
 
@@ -227,23 +230,27 @@ def parse_district_showtimes(html: str) -> list[dict]:
 
 async def check_district(client: httpx.AsyncClient) -> tuple[str, list[dict]]:
     """
-    Returns (status_label, new_bookings).
-    status_label: 'ok' | 'error' | 'unsupported'
+    Returns (status_label, bookings).
+    Scrapes both English and Tamil format URLs on District.in.
     """
-    try:
-        resp = await client.get(DISTRICT_URL, headers=HEADERS, timeout=20, follow_redirects=True)
-        if resp.status_code == 200:
-            bookings = parse_district_showtimes(resp.text)
-            return ("ok", bookings)
-        elif resp.status_code in (403, 429):
-            log.warning("District: HTTP %s – rate-limited or blocked.", resp.status_code)
-            return ("error", [])
-        else:
-            log.warning("District: unexpected HTTP %s", resp.status_code)
-            return ("error", [])
-    except httpx.RequestError as exc:
-        log.error("District request error: %s", exc)
-        return ("error", [])
+    all_bookings: list[dict] = []
+    has_ok = False
+    for url in DISTRICT_URLS:
+        try:
+            resp = await client.get(url, headers=HEADERS, timeout=20, follow_redirects=True)
+            if resp.status_code == 200:
+                has_ok = True
+                bookings = parse_district_showtimes(resp.text)
+                all_bookings.extend(bookings)
+            elif resp.status_code in (403, 429):
+                log.warning("District (%s): HTTP %s – rate-limited or blocked.", url, resp.status_code)
+            else:
+                log.warning("District (%s): unexpected HTTP %s", url, resp.status_code)
+        except httpx.RequestError as exc:
+            log.error("District request error for %s: %s", url, exc)
+
+    status_label = "ok" if has_ok else "error"
+    return (status_label, all_bookings)
 
 
 # ── TicketRadar Scraper (aggregates BookMyShow live showtimes) ────────────────
