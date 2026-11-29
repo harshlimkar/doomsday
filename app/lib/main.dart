@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -157,6 +158,65 @@ class _RootNavigationState extends State<RootNavigation> {
   }
 }
 
+// ── Glassmorphism Frosted Glass Container ───────────────────────────────────
+
+class GlassContainer extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
+  final double borderRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final double blur;
+  final double opacity;
+  final Color? tintColor;
+
+  const GlassContainer({
+    super.key,
+    required this.child,
+    this.padding,
+    this.margin,
+    this.borderRadius = 16.0,
+    this.borderColor,
+    this.borderWidth = 1.0,
+    this.blur = 14.0,
+    this.opacity = 0.42,
+    this.tintColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: margin,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: (tintColor ?? const Color(0xFF0C1018)).withValues(alpha: opacity),
+              borderRadius: BorderRadius.circular(borderRadius),
+              border: Border.all(
+                color: borderColor ?? Colors.white.withValues(alpha: 0.12),
+                width: borderWidth,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.28),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ── 1. Login / Registration Screen (Human-Centered Design) ──────────────────
 
 class LoginScreen extends StatefulWidget {
@@ -279,14 +339,14 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           Positioned.fill(
             child: Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    Color(0xD908090C),
-                    Color(0xF208090C),
-                    Color(0xFF08090C),
+                    Colors.black.withValues(alpha: 0.25),
+                    Colors.black.withValues(alpha: 0.40),
+                    const Color(0xFF06080C).withValues(alpha: 0.65),
                   ],
                 ),
               ),
@@ -404,21 +464,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         const SizedBox(height: 28),
 
-                        // Form Card
-                        Container(
+                        // Form Card with Glassmorphism
+                        GlassContainer(
                           padding: const EdgeInsets.all(22),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF12141A),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: const Color(0xFF222631)),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
+                          borderRadius: 22,
+                          blur: 16,
+                          opacity: 0.38,
+                          tintColor: const Color(0xFF0C1018),
+                          borderColor: Colors.white.withValues(alpha: 0.14),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -805,9 +858,9 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    const Color(0xFF08090C).withValues(alpha: 0.60),
-                    const Color(0xFF08090C).withValues(alpha: 0.85),
-                    const Color(0xFF08090C).withValues(alpha: 0.98),
+                    Colors.black.withValues(alpha: 0.25),
+                    Colors.black.withValues(alpha: 0.40),
+                    const Color(0xFF06080C).withValues(alpha: 0.65),
                   ],
                 ),
               ),
@@ -1016,41 +1069,47 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   ),
                 ),
 
-                // ── Search & Filter Row ─────────────────────────────────────
+                // ── Search & Filter Row with Glass Effect ───────────────────
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    decoration: InputDecoration(
-                      hintText: AppStrings.get('search_hint', lang),
-                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
-                      prefixIcon: const Icon(Icons.search, color: Color(0xFF00E676), size: 18),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, color: Colors.white54, size: 16),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      filled: true,
-                      fillColor: const Color(0xFF11141B),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF20242E)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF20242E)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF00E676)),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: AppStrings.get('search_hint', lang),
+                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+                          prefixIcon: const Icon(Icons.search, color: Color(0xFF00E676), size: 18),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear, color: Colors.white54, size: 16),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: Colors.black.withValues(alpha: 0.35),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF00E676)),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -1218,23 +1277,19 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
               left: 16,
               right: 16,
               bottom: 24,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF00E676),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF00E676).withValues(alpha: 0.5),
-                      blurRadius: 20,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
+              child: GlassContainer(
+                borderRadius: 18,
+                blur: 16,
+                opacity: 0.88,
+                tintColor: const Color(0xFF00E676),
+                borderColor: Colors.white.withValues(alpha: 0.4),
+                borderWidth: 1.5,
+                padding: EdgeInsets.zero,
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: _stopAlarm,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(18),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                       child: Row(
@@ -1270,23 +1325,31 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
         onTap();
       },
       borderRadius: BorderRadius.circular(10),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF00E676).withValues(alpha: 0.18) : const Color(0xFF14171E),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF00E676) : const Color(0xFF232733),
-            width: isSelected ? 1.2 : 1,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-            color: isSelected ? const Color(0xFF00E676) : Colors.white70,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? const Color(0xFF00E676).withValues(alpha: 0.22)
+                  : Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isSelected ? const Color(0xFF00E676) : Colors.white.withValues(alpha: 0.12),
+                width: isSelected ? 1.2 : 0.8,
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+                color: isSelected ? const Color(0xFF00E676) : Colors.white70,
+              ),
+            ),
           ),
         ),
       ),
@@ -1294,22 +1357,15 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   }
 
   Widget _buildFDFSHeader(List<Map<String, dynamic>> fdfsShows, String lang) {
-    return Container(
+    return GlassContainer(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF12141A),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4), width: 1.2),
-        gradient: LinearGradient(
-          colors: [
-            const Color(0xFF00E676).withValues(alpha: 0.10),
-            const Color(0xFF12141A),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
+      borderRadius: 18,
+      blur: 16,
+      opacity: 0.38,
+      tintColor: const Color(0xFF071210),
+      borderColor: const Color(0xFF00E676).withValues(alpha: 0.5),
+      borderWidth: 1.2,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1366,7 +1422,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                     margin: const EdgeInsets.only(right: 10),
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF161922),
+                      color: Colors.black.withValues(alpha: 0.35),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35)),
                     ),
@@ -1445,17 +1501,17 @@ class CinemaCard extends StatelessWidget {
     final platform = firstShow['platform'] as String? ?? 'district';
     final areaPart = cinemaName.contains(',') ? cinemaName.split(',').sublist(1).join(',').trim() : 'Chennai';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+    return GlassContainer(
+      margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF12141A),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isFavorite ? const Color(0xFF00E676).withValues(alpha: 0.5) : const Color(0xFF1F232D),
-          width: isFavorite ? 1.2 : 1.0,
-        ),
-      ),
+      borderRadius: 18,
+      blur: 16,
+      opacity: 0.38,
+      tintColor: const Color(0xFF0C1018),
+      borderColor: isFavorite
+          ? const Color(0xFF00E676).withValues(alpha: 0.6)
+          : Colors.white.withValues(alpha: 0.12),
+      borderWidth: isFavorite ? 1.4 : 1.0,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1463,14 +1519,14 @@ class CinemaCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Theater Brand Avatar (Circular)
+              // Theater Brand Avatar (Circular Glass)
               Container(
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: const Color(0xFF1C2029),
-                  border: Border.all(color: const Color(0xFF2C313E)),
+                  color: Colors.black.withValues(alpha: 0.35),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
                 ),
                 child: Center(
                   child: Text(
@@ -1570,7 +1626,7 @@ class CinemaCard extends StatelessWidget {
     final isMorning = mins < 720;
 
     final color = isAvailable ? const Color(0xFF00E676) : Colors.white38;
-    final borderColor = isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.45) : const Color(0xFF262A34);
+    final borderColor = isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.45) : Colors.white.withValues(alpha: 0.15);
 
     return InkWell(
       onTap: () {
@@ -1582,12 +1638,12 @@ class CinemaCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       child: Column(
         children: [
-          // Pill Box
+          // Translucent Glass Pill Box
           Container(
             constraints: const BoxConstraints(minWidth: 88),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(
-              color: const Color(0xFF161922),
+              color: Colors.black.withValues(alpha: 0.38),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: borderColor, width: 1.2),
             ),
