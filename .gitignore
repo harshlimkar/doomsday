@@ -1,0 +1,35 @@
+# Secrets & Service Accounts
+*serviceAccountKey*.json
+*.key.json
+*.keystore
+*.jks
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/.pub-cache/
+app/.pub/
+
+# Android
+app/android/.gradle/
+app/android/local.properties
+app/android/**/build/
+app/android/app/google-services.json
+
+# Python
+backend/__pycache__/
+*.py[cod]
+*$py.class
+backend/.pytest_cache/
+.env
+venv/
+.venv/
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+*.DS_Store
+Thumbs.db

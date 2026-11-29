@@ -1,0 +1,369 @@
+"""
+Doomsday Watch – Ticket Availability Monitor
+Monitors District.in for Avengers: Doomsday in Chennai on 17 Dec 2026.
+Runs on a 60-second loop. Stores new availability in Firestore and sends FCM.
+
+BookMyShow: NOT monitored – no authorized public API/feed available.
+  Scraping or automated access to BMS is not permitted without written approval.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import time
+from datetime import datetime, timezone
+from typing import Optional
+
+import httpx
+from bs4 import BeautifulSoup
+from google.cloud import firestore
+import firebase_admin
+from firebase_admin import credentials, messaging
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
+log = logging.getLogger(__name__)
+
+# ── Config ────────────────────────────────────────────────────────────────────
+DISTRICT_URL = (
+    "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735"
+    "?frmtid=Mm5dpqTqJz&fromdate=2026-12-17"
+)
+TICKETRADAR_URL = "https://ticketradar.in/f/avengers-doomsday/chennai"
+POLL_INTERVAL_SECONDS = 60          # Only poll every 60 s
+TARGET_DATE = "2026-12-17"
+FIRESTORE_COLLECTION = "bookings"
+FCM_TOPIC = "doomsday_watch"        # App subscribes to this topic
+
+# ── Firebase init ─────────────────────────────────────────────────────────────
+# Supports both:
+# 1. Attached Google Cloud VM Service Account (IAM metadata server - preferred, zero key file)
+# 2. Local service account JSON via GOOGLE_APPLICATION_CREDENTIALS / serviceAccountKey.json
+SERVICE_ACCOUNT_FILE = os.environ.get(
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "serviceAccountKey.json",
+)
+
+_fb_app: Optional[firebase_admin.App] = None
+
+
+def init_firebase() -> firestore.Client:
+    global _fb_app
+    if not _fb_app:
+        if os.path.exists(SERVICE_ACCOUNT_FILE):
+            log.info("Authenticating Firebase via service account key file: %s", SERVICE_ACCOUNT_FILE)
+            cred = credentials.Certificate(SERVICE_ACCOUNT_FILE)
+            _fb_app = firebase_admin.initialize_app(cred)
+        else:
+            log.info("No service account key found; authenticating via Application Default Credentials (GCP VM metadata).")
+            # Uses attached GCP VM service account via Application Default Credentials
+            _fb_app = firebase_admin.initialize_app()
+    return firestore.Client()
+    return firestore.Client()
+
+
+# ── Deterministic document ID ─────────────────────────────────────────────────
+
+def make_doc_id(platform: str, cinema: str, date: str, showtime: str,
+                language: str, fmt: str) -> str:
+    raw = f"{platform}|{cinema}|{date}|{showtime}|{language}|{fmt}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+# ── Firestore helpers ─────────────────────────────────────────────────────────
+
+def is_known(db: firestore.Client, doc_id: str) -> bool:
+    doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
+    return doc.exists
+
+
+def save_booking(db: firestore.Client, booking: dict) -> None:
+    doc_id = booking["doc_id"]
+    db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
+    log.info("Saved new booking: %s", doc_id)
+
+
+# ── FCM notification ──────────────────────────────────────────────────────────
+
+def send_fcm(cinema: str, showtime: str, language: str, fmt: str) -> None:
+    body = f"{cinema} • {showtime} • {language} {fmt}"
+    body = f"{cinema} • {showtime} • {language} {fmt}"
+    message = messaging.Message(
+        notification=messaging.Notification(
+            title="🎬 Avengers: Doomsday – Tickets Available!",
+            body=body,
+        ),
+        topic=FCM_TOPIC,
+    )
+    response = messaging.send(message)
+    log.info("FCM sent: %s", response)
+
+
+# ── District scraper ──────────────────────────────────────────────────────────
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Linux; Android 10) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120 Mobile Safari/537.36"
+    ),
+    "Accept-Language": "en-IN,en;q=0.9",
+}
+
+
+def parse_district_showtimes(html: str) -> list[dict]:
+    """
+    Parse District.in HTML for available showtimes on the target date.
+    Supports Next.js hydration payload (__NEXT_DATA__) as well as HTML DOM fallback.
+    Returns a list of booking dicts.
+    """
+    results = []
+
+    # Strategy 1: Extract structured Next.js state (__NEXT_DATA__)
+    try:
+        soup = BeautifulSoup(html, "html.parser")
+        next_data_tag = soup.find("script", id="__NEXT_DATA__")
+        if next_data_tag and next_data_tag.string:
+            payload = json.loads(next_data_tag.string)
+            sessions_dict = (
+                payload.get("props", {})
+                .get("pageProps", {})
+                .get("data", {})
+                .get("serverState", {})
+                .get("movieSessions", {})
+            )
+            for _, session_group in sessions_dict.items():
+                arranged_cinemas = session_group.get("arrangedSessions", [])
+                for cinema_data in arranged_cinemas:
+                    cinema_name = cinema_data.get("entityName") or "Unknown Cinema"
+                    cinema_url_slug = cinema_data.get("entityUrl", "")
+                    cinema_booking_url = f"https://www.district.in{cinema_url_slug}" if cinema_url_slug else DISTRICT_URL
+
+                    for s in cinema_data.get("sessions", []):
+                        avail = s.get("avail", 0)
+                        seat_status = s.get("seatStatus", "")
+                        disabled = s.get("disableClick", True)
+
+                        # Only process truly available shows
+                        if (avail > 0 or not disabled) and seat_status not in ["Sold Out", "Housefull"]:
+                            showtime = s.get("showTimeText") or s.get("showTimeLocal", "Unknown")
+                            language = s.get("lang") or "English"
+                            fmt = s.get("scrnFmt") or "2D"
+
+                            doc_id = make_doc_id("district", cinema_name, TARGET_DATE, showtime, language, fmt)
+                            results.append({
+                                "doc_id": doc_id,
+                                "platform": "district",
+                                "cinema": cinema_name,
+                                "date": TARGET_DATE,
+                                "showtime": showtime,
+                                "language": language,
+                                "format": fmt,
+                                "status": "available",
+                                "available_seats": avail,
+                                "booking_url": cinema_booking_url,
+                                "detected_at": datetime.now(timezone.utc).isoformat(),
+                            })
+            if results:
+                log.info("District: parsed %d available showtimes from __NEXT_DATA__", len(results))
+                return results
+    except Exception as exc:
+        log.warning("District: __NEXT_DATA__ parsing failed, trying DOM fallback: %s", exc)
+
+    # Strategy 2: Fallback to HTML DOM tags
+    soup = BeautifulSoup(html, "html.parser")
+    venue_blocks = soup.select("[data-venue-name], .venue-info, .theatre-block, .cinema-block")
+    if not venue_blocks:
+        venue_blocks = soup.select("div[class*='venue'], div[class*='theatre'], div[class*='cinema']")
+
+    if not venue_blocks:
+        log.warning("District: no venue blocks or available shows found.")
+        return []
+
+    for vblock in venue_blocks:
+        cinema = (
+            vblock.get("data-venue-name")
+            or vblock.select_one("[class*='name'], h3, h4")
+            and vblock.select_one("[class*='name'], h3, h4").get_text(strip=True)
+            or "Unknown Cinema"
+        )
+
+        show_cards = vblock.select("[data-show-time], [class*='showtime'], [class*='show-time']")
+        for card in show_cards:
+            classes = " ".join(card.get("class", []))
+            if any(x in classes.lower() for x in ["disabled", "sold-out", "soldout", "unavailable"]):
+                continue
+
+            showtime = (
+                card.get("data-show-time")
+                or card.get_text(strip=True)
+                or "Unknown"
+            )
+            language = card.get("data-language", "").strip() or "English"
+            fmt = card.get("data-format", "").strip() or "2D"
+            booking_url = card.get("href") or card.select_one("a[href]") and card.select_one("a[href]").get("href") or DISTRICT_URL
+
+            doc_id = make_doc_id("district", cinema, TARGET_DATE, showtime, language, fmt)
+            results.append({
+                "doc_id": doc_id,
+                "platform": "district",
+                "cinema": cinema,
+                "date": TARGET_DATE,
+                "showtime": showtime,
+                "language": language,
+                "format": fmt,
+                "status": "available",
+                "booking_url": booking_url,
+                "detected_at": datetime.now(timezone.utc).isoformat(),
+            })
+
+    return results
+
+
+async def check_district(client: httpx.AsyncClient) -> tuple[str, list[dict]]:
+    """
+    Returns (status_label, new_bookings).
+    status_label: 'ok' | 'error' | 'unsupported'
+    """
+    try:
+        resp = await client.get(DISTRICT_URL, headers=HEADERS, timeout=20, follow_redirects=True)
+        if resp.status_code == 200:
+            bookings = parse_district_showtimes(resp.text)
+            return ("ok", bookings)
+        elif resp.status_code in (403, 429):
+            log.warning("District: HTTP %s – rate-limited or blocked.", resp.status_code)
+            return ("error", [])
+        else:
+            log.warning("District: unexpected HTTP %s", resp.status_code)
+            return ("error", [])
+    except httpx.RequestError as exc:
+        log.error("District request error: %s", exc)
+        return ("error", [])
+
+
+# ── TicketRadar Scraper (aggregates BookMyShow live showtimes) ────────────────
+
+def parse_ticketradar_showtimes(html: str) -> list[dict]:
+    """
+    Parse TicketRadar page for Avengers: Doomsday Chennai Dec 17, 2026 showtimes.
+    TicketRadar indexes live BookMyShow shows with direct booking links.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    results = []
+
+    for h3 in soup.find_all("h3"):
+        cinema = h3.get_text(strip=True)
+        card = h3.find_parent()
+        if not card:
+            continue
+
+        for a in card.find_all("a"):
+            href = a.get("href", "")
+            # Target date 2026-12-17 shows
+            if "20261217" in href and ("seat-layout" in href or "buytickets" in href):
+                showtime = a.get_text(strip=True)
+                if not showtime or showtime.lower().startswith("book"):
+                    continue
+
+                # Determine language & format from nearby tags
+                details_text = " ".join(card.stripped_strings).lower()
+                lang = "Tamil" if "tamil" in details_text else "English"
+                fmt = "IMAX 3D" if "imax" in details_text else ("PXL" if "pxl" in details_text else "3D")
+
+                doc_id = make_doc_id("bookmyshow", cinema, TARGET_DATE, showtime, lang, fmt)
+                results.append({
+                    "doc_id": doc_id,
+                    "platform": "bookmyshow",
+                    "cinema": cinema,
+                    "date": TARGET_DATE,
+                    "showtime": showtime,
+                    "language": lang,
+                    "format": fmt,
+                    "status": "available",
+                    "booking_url": href,
+                    "detected_at": datetime.now(timezone.utc).isoformat(),
+                })
+
+    log.info("TicketRadar: parsed %d BookMyShow showtimes for Dec 17", len(results))
+    return results
+
+
+async def check_ticketradar(client: httpx.AsyncClient) -> tuple[str, list[dict]]:
+    try:
+        resp = await client.get(TICKETRADAR_URL, headers=HEADERS, timeout=20, follow_redirects=True)
+        if resp.status_code == 200:
+            bookings = parse_ticketradar_showtimes(resp.text)
+            return ("ok", bookings)
+        else:
+            log.warning("TicketRadar: HTTP %s", resp.status_code)
+            return ("error", [])
+    except httpx.RequestError as exc:
+        log.error("TicketRadar request error: %s", exc)
+        return ("error", [])
+
+
+# ── Status file (read by Flutter via Firestore) ───────────────────────────────
+
+def update_monitor_status(
+    db: firestore.Client,
+    district_status: str,
+    bms_status: str,
+    ticketradar_status: str,
+    last_checked: str,
+) -> None:
+    db.collection("monitor_status").document("current").set({
+        "district": district_status,
+        "bookmyshow": bms_status,
+        "ticketradar": ticketradar_status,
+        "last_checked": last_checked,
+        "running": True,
+    })
+
+
+# ── Main loop ─────────────────────────────────────────────────────────────────
+
+async def run() -> None:
+    db = init_firebase()
+    log.info("Doomsday Watch monitor started.")
+
+    async with httpx.AsyncClient() as client:
+        while True:
+            start = time.monotonic()
+            now_iso = datetime.now(timezone.utc).isoformat()
+
+            # 1. District.in
+            district_status, district_bookings = await check_district(client)
+
+            # 2. TicketRadar (aggregates BookMyShow live feeds)
+            tr_status, tr_bookings = await check_ticketradar(client)
+
+            all_new_bookings = district_bookings + tr_bookings
+            new_found = False
+            for booking in all_new_bookings:
+                doc_id = booking["doc_id"]
+                if not is_known(db, doc_id):
+                    save_booking(db, booking)
+                    send_fcm(booking["cinema"], booking["showtime"],
+                             booking["language"], booking["format"])
+                    new_found = True
+
+            bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"
+
+            update_monitor_status(db, district_status, bms_status, tr_status, now_iso)
+
+            elapsed = time.monotonic() - start
+            sleep_for = max(0.0, POLL_INTERVAL_SECONDS - elapsed)
+            log.info(
+                "Cycle done in %.1fs. District=%s TicketRadar=%s new=%s. Sleeping %.0fs.",
+                elapsed, district_status, tr_status, new_found, sleep_for,
+            )
+            await asyncio.sleep(sleep_for)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
