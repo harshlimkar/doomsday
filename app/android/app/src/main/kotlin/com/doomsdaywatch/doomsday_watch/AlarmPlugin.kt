@@ -34,6 +34,10 @@ class AlarmPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 prefs.edit().putBoolean("alarm_active", false).apply()
                 result.success(null)
             }
+            "isPlaying" -> {
+                val active = AlarmBroadcastReceiver.isPlaying() || prefs.getBoolean("alarm_active", false)
+                result.success(active)
+            }
             else -> result.notImplemented()
         }
     }

@@ -650,7 +650,7 @@ class MainCinemaScreen extends StatefulWidget {
   State<MainCinemaScreen> createState() => _MainCinemaScreenState();
 }
 
-class _MainCinemaScreenState extends State<MainCinemaScreen> {
+class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBindingObserver {
   bool _alarmActive = false;
   String _searchQuery = '';
   String _selectedLangFilter = 'all';    // 'all' | 'Tamil' | 'English'
@@ -659,12 +659,47 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
 
   final TextEditingController _searchCtrl = TextEditingController();
   StreamSubscription? _fcmSub;
+  Timer? _playbackSyncTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadFavorites();
     _setupFCM();
+    _startPlaybackSync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _syncAlarmState();
+    }
+  }
+
+  void _startPlaybackSync() {
+    _syncAlarmState();
+    _playbackSyncTimer = Timer.periodic(const Duration(milliseconds: 800), (_) {
+      _syncAlarmState();
+    });
+  }
+
+  Future<void> _syncAlarmState() async {
+    try {
+      final bool? isPlaying = await _alarmChannel.invokeMethod<bool>('isPlaying');
+      if (mounted && isPlaying != null && isPlaying != _alarmActive) {
+        setState(() => _alarmActive = isPlaying);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleMusicToggle() async {
+    HapticFeedback.heavyImpact();
+    if (_alarmActive) {
+      await _stopAlarm();
+    } else {
+      await _startAlarm();
+    }
   }
 
   Future<void> _loadFavorites() async {
@@ -712,6 +747,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _playbackSyncTimer?.cancel();
     _searchCtrl.dispose();
     _fcmSub?.cancel();
     super.dispose();
@@ -882,16 +919,33 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
 
                       const SizedBox(width: 4),
 
-                      // Test Siren Icon Button
-                      IconButton(
-                        tooltip: AppStrings.get('test_alarm', lang),
-                        style: IconButton.styleFrom(
-                          backgroundColor: const Color(0xFF14171E),
-                          foregroundColor: const Color(0xFF00E676),
-                          padding: const EdgeInsets.all(8),
+                      // Music On / Off Button in Top App Bar
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _alarmActive ? Colors.redAccent : const Color(0xFF14171E),
+                          foregroundColor: _alarmActive ? Colors.white : const Color(0xFF00E676),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            side: BorderSide(
+                              color: _alarmActive ? Colors.redAccent : const Color(0xFF232733),
+                            ),
+                          ),
+                          elevation: _alarmActive ? 4 : 0,
                         ),
-                        onPressed: _startAlarm,
-                        icon: const Icon(Icons.notifications_active, size: 18),
+                        onPressed: _handleMusicToggle,
+                        icon: Icon(
+                          _alarmActive ? Icons.volume_off_rounded : Icons.notifications_active_outlined,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _alarmActive ? 'OFF MUSIC' : 'TEST',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: _alarmActive ? 0.6 : 0.3,
+                          ),
+                        ),
                       ),
 
                       // Logout Button
@@ -1132,15 +1186,15 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.stop_circle, color: Colors.black, size: 28),
+                          const Icon(Icons.music_off_rounded, color: Colors.black, size: 28),
                           const SizedBox(width: 10),
-                          Text(
-                            AppStrings.get('stop_alarm', lang),
-                            style: const TextStyle(
+                          const Text(
+                            'TURN OFF MUSIC',
+                            style: TextStyle(
                               color: Colors.black,
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 1.2,
+                              letterSpacing: 1.0,
                             ),
                           ),
                         ],
