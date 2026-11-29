@@ -37,10 +37,11 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 
         private var mediaPlayer: MediaPlayer? = null
         private var wakeLock: PowerManager.WakeLock? = null
+        private var isVibrating = false
 
         fun isPlaying(): Boolean {
             return try {
-                mediaPlayer?.isPlaying == true
+                (mediaPlayer?.isPlaying == true) || isVibrating
             } catch (e: Exception) {
                 false
             }
@@ -100,6 +101,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             mediaPlayer = null
 
             // 2. Stop Vibrator
+            isVibrating = false
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -159,7 +161,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
 
-            val alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
+            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
             val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
             val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
 
@@ -213,6 +215,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 
             // C. Vibrate continuously if enabled
             if (shouldVibrate) {
+                isVibrating = true
                 try {
                     val pattern = longArrayOf(0, 800, 300, 800, 300)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

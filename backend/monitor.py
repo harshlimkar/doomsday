@@ -70,7 +70,6 @@ def init_firebase() -> firestore.Client:
             # Uses attached GCP VM service account via Application Default Credentials
             _fb_app = firebase_admin.initialize_app()
     return firestore.Client()
-    return firestore.Client()
 
 
 # ── Deterministic document ID ─────────────────────────────────────────────────
@@ -114,13 +113,26 @@ def save_booking(db: firestore.Client, booking: dict) -> None:
 
 # ── FCM notification ──────────────────────────────────────────────────────────
 
-def send_fcm(cinema: str, showtime: str, language: str, fmt: str) -> None:
-    body = f"{cinema} • {showtime} • {language} {fmt}"
+def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: str = "") -> None:
     body = f"{cinema} • {showtime} • {language} {fmt}"
     message = messaging.Message(
         notification=messaging.Notification(
             title="🎬 Avengers: Doomsday – Tickets Available!",
             body=body,
+        ),
+        data={
+            "cinema": cinema,
+            "showtime": showtime,
+            "language": language,
+            "format": fmt,
+            "booking_url": booking_url,
+        },
+        android=messaging.AndroidConfig(
+            priority="high",
+            notification=messaging.AndroidNotification(
+                channel_id="doomsday_alarm_v5",
+                priority="max",
+            ),
         ),
         topic=FCM_TOPIC,
     )
@@ -377,8 +389,13 @@ async def run() -> None:
                 doc_id = booking["doc_id"]
                 if not is_known(db, doc_id):
                     save_booking(db, booking)
-                    send_fcm(booking["cinema"], booking["showtime"],
-                             booking["language"], booking["format"])
+                    send_fcm(
+                        booking["cinema"],
+                        booking["showtime"],
+                        booking["language"],
+                        booking["format"],
+                        booking.get("booking_url", ""),
+                    )
                     new_found = True
 
             bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"

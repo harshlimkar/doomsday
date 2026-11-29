@@ -43,8 +43,28 @@ def make_doc_id(platform: str, cinema: str, date: str, showtime: str, language: 
 
 
 def get_token() -> str:
-    cfg = json.load(open("C:/Users/harsh/.config/configstore/firebase-tools.json"))
-    return cfg.get("tokens", {}).get("access_token")
+    # 1. Environment variable (e.g. CI/CD or cloud runner)
+    env_token = os.environ.get("FIREBASE_ACCESS_TOKEN") or os.environ.get("FIREBASE_TOKEN")
+    if env_token:
+        return env_token.strip()
+
+    # 2. Configstore file path (cross-platform)
+    cfg_paths = [
+        os.path.expanduser("~/.config/configstore/firebase-tools.json"),
+        os.path.join(os.environ.get("APPDATA", ""), "configstore", "firebase-tools.json"),
+        "C:/Users/harsh/.config/configstore/firebase-tools.json",
+    ]
+    for path in cfg_paths:
+        if path and os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                tok = cfg.get("tokens", {}).get("access_token")
+                if tok:
+                    return tok
+            except Exception:
+                pass
+    return ""
 
 
 def scrape_district(client: httpx.Client) -> list[dict]:

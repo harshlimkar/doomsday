@@ -48,7 +48,7 @@ class AlarmPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 result.success(active)
             }
             "setAlertMode" -> {
-                val mode = call.argument<String>("mode") ?: "sound_vibrate"
+                val mode = call.argument<String>("mode") ?: "vibrate_only"
                 prefs.edit().putString("alert_mode", mode).apply()
                 result.success(null)
             }

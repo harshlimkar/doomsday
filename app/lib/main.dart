@@ -720,8 +720,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   String _selectedPlatform = 'all';      // 'all' | 'district' | 'bookmyshow'
   Set<String> _favoriteCinemas = {};
 
-  // Alert mode: 'sound_vibrate' | 'sound_only' | 'vibrate_only'
-  String _alertMode = 'sound_vibrate';
+  // Alert mode: 'vibrate_only' (Default) | 'sound_vibrate' | 'sound_only'
+  String _alertMode = 'vibrate_only';
   bool _showOnboarding = false;
 
   // Tracks which cinema/showtime opened tickets when alarm fires
@@ -792,7 +792,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
   Future<void> _loadAlertMode() async {
     final prefs = await SharedPreferences.getInstance();
-    final mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
+    final mode = prefs.getString('alert_mode') ?? 'vibrate_only';
     if (mounted) setState(() => _alertMode = mode);
   }
 
@@ -959,26 +959,29 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   ),
                   const SizedBox(height: 18),
                   _buildAlertModeOption(
+                    icon: Icons.vibration,
+                    label: 'Vibrate Only',
+                    subtitle: 'Haptic vibration pattern — silent & discreet',
+                    value: 'vibrate_only',
+                    badge: 'DEFAULT',
+                    setSheetState: setSheetState,
+                  ),
+                  const SizedBox(height: 8),
+                  _buildAlertModeOption(
                     icon: Icons.volume_up_rounded,
                     label: 'Sound + Vibration',
-                    subtitle: 'X-Men theme + vibration alert',
+                    subtitle: 'Loud X-Men siren + continuous vibration',
                     value: 'sound_vibrate',
+                    badge: 'OPTIONAL',
                     setSheetState: setSheetState,
                   ),
                   const SizedBox(height: 8),
                   _buildAlertModeOption(
                     icon: Icons.volume_up_rounded,
                     label: 'Sound Only',
-                    subtitle: 'X-Men theme at max volume',
+                    subtitle: 'Loud X-Men siren at max volume',
                     value: 'sound_only',
-                    setSheetState: setSheetState,
-                  ),
-                  const SizedBox(height: 8),
-                  _buildAlertModeOption(
-                    icon: Icons.vibration,
-                    label: 'Vibrate Only',
-                    subtitle: 'Silent mode — vibration pattern alert',
-                    value: 'vibrate_only',
+                    badge: 'OPTIONAL',
                     setSheetState: setSheetState,
                   ),
                   const SizedBox(height: 16),
@@ -1091,9 +1094,11 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     required String label,
     required String subtitle,
     required String value,
+    String? badge,
     required StateSetter setSheetState,
   }) {
     final isSelected = _alertMode == value;
+    final isDefault = value == 'vibrate_only';
     return InkWell(
       onTap: () {
         _setAlertMode(value);
@@ -1121,10 +1126,41 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w700,
-                    color: isSelected ? const Color(0xFF00E676) : Colors.white,
-                  )),
+                  Row(
+                    children: [
+                      Text(label, style: TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w700,
+                        color: isSelected ? const Color(0xFF00E676) : Colors.white,
+                      )),
+                      if (badge != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: isDefault
+                                ? const Color(0xFF00E676).withValues(alpha: 0.18)
+                                : Colors.white.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: isDefault
+                                  ? const Color(0xFF00E676).withValues(alpha: 0.6)
+                                  : Colors.white24,
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            badge,
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.5,
+                              color: isDefault ? const Color(0xFF00E676) : Colors.white70,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                   const SizedBox(height: 2),
                   Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.white54)),
                 ],
@@ -1207,19 +1243,19 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                 description: 'Scans District & BookMyShow every 30 seconds for ticket availability across all Chennai cinemas.',
               ),
               _buildOnboardingStep(
+                icon: Icons.vibration,
+                title: 'Vibration Alert (Default)',
+                description: 'By default, urgent haptic vibrations alert you when tickets drop. Sound is optional!',
+              ),
+              _buildOnboardingStep(
                 icon: Icons.notifications_active,
-                title: 'Instant Alarm Alert',
-                description: 'When tickets open, the X-Men theme blasts at max volume — even on silent mode — so you never miss it.',
+                title: 'Sound Siren (Optional)',
+                description: 'Want loud siren alerts? Enable Sound + Vibration or Sound Only anytime from Settings.',
               ),
               _buildOnboardingStep(
                 icon: Icons.open_in_new,
-                title: 'One-Tap Booking',
-                description: 'Tap any showtime → opens the booking page directly in District or BookMyShow. No link copying needed.',
-              ),
-              _buildOnboardingStep(
-                icon: Icons.settings,
-                title: 'Alert Mode',
-                description: 'Choose Sound + Vibration, Sound Only, or Vibrate Only from Settings (gear icon in top bar).',
+                title: 'One-Tap Direct Booking',
+                description: 'Tap any showtime to instantly launch District or BookMyShow and secure your seats.',
               ),
 
               const SizedBox(height: 28),
@@ -1466,13 +1502,17 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(
-                                        _alarmActive ? Icons.volume_off_rounded : Icons.notifications_active_outlined,
+                                        _alarmActive
+                                            ? (_alertMode == 'vibrate_only' ? Icons.vibration : Icons.volume_off_rounded)
+                                            : (_alertMode == 'vibrate_only' ? Icons.vibration : Icons.notifications_active_outlined),
                                         size: 13,
                                         color: _alarmActive ? Colors.white : const Color(0xFF00E676),
                                       ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        _alarmActive ? 'OFF MUSIC' : 'TEST',
+                                        _alarmActive
+                                            ? (_alertMode == 'vibrate_only' ? 'STOP VIBE' : 'OFF MUSIC')
+                                            : 'TEST',
                                         style: TextStyle(
                                           fontSize: 10,
                                           fontWeight: FontWeight.w900,
@@ -1867,13 +1907,17 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.music_off_rounded, color: Colors.black, size: 26),
+                          Icon(
+                            _alertMode == 'vibrate_only' ? Icons.vibration : Icons.music_off_rounded,
+                            color: Colors.black,
+                            size: 26,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               _alertCinema != null
                                   ? 'STOP ALARM: $_alertCinema'
-                                  : 'TURN OFF MUSIC',
+                                  : (_alertMode == 'vibrate_only' ? 'STOP VIBRATION' : 'TURN OFF MUSIC'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.center,
