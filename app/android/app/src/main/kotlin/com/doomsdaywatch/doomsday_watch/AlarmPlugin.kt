@@ -25,8 +25,17 @@ class AlarmPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         val prefs = ctx.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
         when (call.method) {
             "start" -> {
-                AlarmBroadcastReceiver.schedule(ctx)
-                prefs.edit().putBoolean("alarm_active", true).apply()
+                val cinema = call.argument<String>("cinema")
+                val showtime = call.argument<String>("showtime")
+                val format = call.argument<String>("format")
+
+                val editor = prefs.edit().putBoolean("alarm_active", true)
+                if (cinema != null) editor.putString("alert_cinema", cinema)
+                if (showtime != null) editor.putString("alert_showtime", showtime)
+                if (format != null) editor.putString("alert_format", format)
+                editor.apply()
+
+                AlarmBroadcastReceiver.schedule(ctx, cinema, showtime, format)
                 result.success(null)
             }
             "stop" -> {

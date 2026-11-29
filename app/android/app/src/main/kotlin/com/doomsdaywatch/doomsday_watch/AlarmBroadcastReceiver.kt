@@ -47,8 +47,8 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         }
 
         /** Schedule the repeating alarm and start audio immediately. */
-        fun schedule(context: Context) {
-            Log.d(TAG, "schedule() called")
+        fun schedule(context: Context, cinema: String? = null, showtime: String? = null, format: String? = null) {
+            Log.d(TAG, "schedule() called for $cinema")
             cancel(context)
 
             // 1. Create notification channel
@@ -57,12 +57,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             // 2. Play continuous audio, wake screen & vibrate
             playAlarm(context)
 
-            // 3. Show lock screen notification with STOP action
-            showNotification(context)
+            // 3. Show lock screen notification with cinema details & STOP action
+            showNotification(context, cinema, showtime, format)
 
             // 4. Schedule recurring triggers
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = alarmIntent(context)
+            val pi = alarmIntent(context, cinema, showtime, format)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 am.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
@@ -140,9 +140,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun alarmIntent(context: Context): PendingIntent {
+        private fun alarmIntent(context: Context, cinema: String? = null, showtime: String? = null, format: String? = null): PendingIntent {
             val intent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_ALARM
+                if (cinema != null) putExtra("cinema", cinema)
+                if (showtime != null) putExtra("showtime", showtime)
+                if (format != null) putExtra("format", format)
             }
             return PendingIntent.getBroadcast(
                 context, REQUEST_CODE, intent,
@@ -316,7 +319,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             }
         }
 
-        fun showNotification(context: Context) {
+        fun showNotification(context: Context, cinemaArg: String? = null, showtimeArg: String? = null, formatArg: String? = null) {
+            val prefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
+            val cinema = cinemaArg ?: prefs.getString("alert_cinema", null) ?: "Chennai Cinemas"
+            val showtime = showtimeArg ?: prefs.getString("alert_showtime", null) ?: ""
+            val format = formatArg ?: prefs.getString("alert_format", null) ?: ""
+
             val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_STOP
             }
@@ -336,10 +344,13 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
+            val titleText = "🚨 TICKETS OPEN: $cinema"
+            val contentText = if (showtime.isNotEmpty()) "Showtime: $showtime ($format) — Tap to book now!" else "Tickets detected! Tap to open, STOP to silence."
+
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-                .setContentTitle("AVENGERS: DOOMSDAY TICKETS OPEN")
-                .setContentText("Chennai tickets detected! Tap to open, STOP to silence.")
+                .setContentTitle(titleText)
+                .setContentText(contentText)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -365,17 +376,27 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", false).apply()
             }
             ACTION_ALARM -> {
+                val cinema = intent.getStringExtra("cinema")
+                val showtime = intent.getStringExtra("showtime")
+                val format = intent.getStringExtra("format")
                 createChannel(context)
                 playAlarm(context)
-                showNotification(context)
+                showNotification(context, cinema, showtime, format)
 
                 // Reschedule for next tick if still active
                 val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val pi = alarmIntent(context)
+                val pi = alarmIntent(context, cinema, showtime, format)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     am.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
                         System.currentTimeMillis() + INTERVAL_MS,
+                        pi,
+                    )
+                } else {
+                    am.setRepeating(
+                        AlarmManager.RTC_WAKEUP,
+                        System.currentTimeMillis() + INTERVAL_MS,
+                        INTERVAL_MS,
                         pi,
                     )
                 }

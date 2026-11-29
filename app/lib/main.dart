@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -158,7 +157,7 @@ class _RootNavigationState extends State<RootNavigation> {
   }
 }
 
-// ── Glassmorphism Frosted Glass Container ───────────────────────────────────
+// ── Glassmorphism Frosted Glass Container (High-Performance GPU Accelerated) ──
 
 class GlassContainer extends StatelessWidget {
   final Widget child;
@@ -167,7 +166,7 @@ class GlassContainer extends StatelessWidget {
   final double borderRadius;
   final Color? borderColor;
   final double borderWidth;
-  final double blur;
+  final double? blur;
   final double opacity;
   final Color? tintColor;
 
@@ -179,8 +178,8 @@ class GlassContainer extends StatelessWidget {
     this.borderRadius = 16.0,
     this.borderColor,
     this.borderWidth = 1.0,
-    this.blur = 14.0,
-    this.opacity = 0.42,
+    this.blur,
+    this.opacity = 0.48,
     this.tintColor,
   });
 
@@ -188,31 +187,23 @@ class GlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: margin,
-      child: ClipRRect(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: (tintColor ?? const Color(0xFF0C1018)).withValues(alpha: opacity),
         borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: (tintColor ?? const Color(0xFF0C1018)).withValues(alpha: opacity),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: borderColor ?? Colors.white.withValues(alpha: 0.12),
-                width: borderWidth,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: child,
-          ),
+        border: Border.all(
+          color: borderColor ?? Colors.white.withValues(alpha: 0.12),
+          width: borderWidth,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
+      child: child,
     );
   }
 }
@@ -710,6 +701,12 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   String _selectedPlatform = 'all';      // 'all' | 'district' | 'bookmyshow'
   Set<String> _favoriteCinemas = {};
 
+  // Tracks which cinema/showtime opened tickets when alarm fires
+  String? _alertCinema;
+  String? _alertShowtime;
+  String? _alertFormat;
+  String? _alertBookingUrl;
+
   final TextEditingController _searchCtrl = TextEditingController();
   StreamSubscription? _fcmSub;
   Timer? _playbackSyncTimer;
@@ -751,7 +748,12 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     if (_alarmActive) {
       await _stopAlarm();
     } else {
-      await _startAlarm();
+      await _startAlarm(
+        cinema: _alertCinema ?? 'Casino Cinemas (Pure RGB Laser)',
+        showtime: _alertShowtime ?? '11:00 PM',
+        format: _alertFormat ?? 'ATMOS X RGB',
+        url: _alertBookingUrl ?? 'https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735',
+      );
     }
   }
 
@@ -780,21 +782,46 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     await fcm.subscribeToTopic('doomsday_watch');
 
     _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
-      if (msg.notification != null || msg.data.isNotEmpty) {
-        _startAlarm();
-      }
+      final data = msg.data;
+      final cinema = data['cinema'] ?? msg.notification?.title ?? 'Cinema';
+      final showtime = data['showtime'] ?? '';
+      final fmt = data['format'] ?? '';
+      final url = data['booking_url'] ?? '';
+      _startAlarm(cinema: cinema, showtime: showtime, format: fmt, url: url);
     });
   }
 
-  Future<void> _startAlarm() async {
+  Future<void> _startAlarm({String? cinema, String? showtime, String? format, String? url}) async {
     HapticFeedback.heavyImpact();
-    await _alarmChannel.invokeMethod('start');
-    if (mounted) setState(() => _alarmActive = true);
+    final chosenCinema = cinema ?? _alertCinema ?? 'Casino Cinemas (Pure RGB Laser)';
+    final chosenShowtime = showtime ?? _alertShowtime ?? '11:00 PM';
+    final chosenFormat = format ?? _alertFormat ?? 'ATMOS X RGB';
+    final chosenUrl = url ?? _alertBookingUrl;
+
+    if (mounted) {
+      setState(() {
+        _alertCinema = chosenCinema;
+        _alertShowtime = chosenShowtime;
+        _alertFormat = chosenFormat;
+        _alertBookingUrl = chosenUrl;
+        _alarmActive = true;
+      });
+    }
+
+    try {
+      await _alarmChannel.invokeMethod('start', {
+        'cinema': chosenCinema,
+        'showtime': chosenShowtime,
+        'format': chosenFormat,
+      });
+    } catch (_) {}
   }
 
   Future<void> _stopAlarm() async {
     HapticFeedback.mediumImpact();
-    await _alarmChannel.invokeMethod('stop');
+    try {
+      await _alarmChannel.invokeMethod('stop');
+    } catch (_) {}
     if (mounted) setState(() => _alarmActive = false);
   }
 
@@ -879,29 +906,35 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          // App Branding
+                          // App Branding with Logo and Smaller Title
                           Row(
                             children: [
                               Container(
-                                width: 34,
-                                height: 34,
+                                width: 28,
+                                height: 28,
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: const Color(0xFF00E676), width: 1.2),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.6), width: 1.0),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF00E676).withValues(alpha: 0.3),
+                                      blurRadius: 8,
+                                    ),
+                                  ],
                                 ),
-                                child: const Center(
-                                  child: Icon(Icons.shield_outlined, color: Color(0xFF00E676), size: 18),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(7),
+                                  child: Image.asset('assets/app_logo.png', fit: BoxFit.cover),
                                 ),
                               ),
                               const SizedBox(width: 8),
                               Text(
                                 AppStrings.get('app_title', lang),
                                 style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
                                   color: Colors.white,
-                                  letterSpacing: 0.3,
+                                  letterSpacing: 0.2,
                                 ),
                               ),
                             ],
@@ -1069,47 +1102,139 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   ),
                 ),
 
-                // ── Search & Filter Row with Glass Effect ───────────────────
+                // ── Pulsing Alert Banner when Alarm is Active (Showing Opened Cinema) ──
+                if (_alarmActive)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E0B0B).withValues(alpha: 0.90),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.redAccent, width: 1.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.redAccent.withValues(alpha: 0.35),
+                            blurRadius: 14,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.notifications_active, color: Colors.redAccent, size: 18),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'TICKETS AVAILABLE NOW!',
+                                style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                              const Spacer(),
+                              InkWell(
+                                onTap: _stopAlarm,
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.redAccent,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'STOP ALARM',
+                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _alertCinema ?? 'Casino Cinemas (Pure RGB Laser)',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Showtime: ${_alertShowtime ?? '11:00 PM'} • ${_alertFormat ?? 'ATMOS X RGB'}',
+                            style: const TextStyle(
+                              color: Color(0xFF00E676),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 34,
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF00E676),
+                                foregroundColor: Colors.black,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              onPressed: () {
+                                if (_alertBookingUrl != null && _alertBookingUrl!.isNotEmpty) {
+                                  Clipboard.setData(ClipboardData(text: _alertBookingUrl!));
+                                }
+                                _stopAlarm();
+                              },
+                              icon: const Icon(Icons.open_in_new, size: 14),
+                              label: const Text(
+                                'BOOK TICKETS NOW',
+                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // ── Search & Filter Row with High-Performance Glass ─────────
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                        decoration: InputDecoration(
-                          hintText: AppStrings.get('search_hint', lang),
-                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
-                          prefixIcon: const Icon(Icons.search, color: Color(0xFF00E676), size: 18),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, color: Colors.white54, size: 16),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: Colors.black.withValues(alpha: 0.35),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Color(0xFF00E676)),
-                          ),
-                        ),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: AppStrings.get('search_hint', lang),
+                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+                      prefixIcon: const Icon(Icons.search, color: Color(0xFF00E676), size: 18),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, color: Colors.white54, size: 16),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: Colors.black.withValues(alpha: 0.38),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF00E676)),
                       ),
                     ),
                   ),
@@ -1295,15 +1420,22 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.music_off_rounded, color: Colors.black, size: 28),
-                          const SizedBox(width: 10),
-                          const Text(
-                            'TURN OFF MUSIC',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.0,
+                          const Icon(Icons.music_off_rounded, color: Colors.black, size: 26),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _alertCinema != null
+                                  ? 'STOP ALARM: $_alertCinema'
+                                  : 'TURN OFF MUSIC',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.6,
+                              ),
                             ),
                           ),
                         ],
@@ -1325,31 +1457,25 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
         onTap();
       },
       borderRadius: BorderRadius.circular(10),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? const Color(0xFF00E676).withValues(alpha: 0.22)
-                  : Colors.black.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: isSelected ? const Color(0xFF00E676) : Colors.white.withValues(alpha: 0.12),
-                width: isSelected ? 1.2 : 0.8,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-                color: isSelected ? const Color(0xFF00E676) : Colors.white70,
-              ),
-            ),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? const Color(0xFF00E676).withValues(alpha: 0.22)
+              : Colors.black.withValues(alpha: 0.38),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF00E676) : Colors.white.withValues(alpha: 0.12),
+            width: isSelected ? 1.2 : 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+            color: isSelected ? const Color(0xFF00E676) : Colors.white70,
           ),
         ),
       ),

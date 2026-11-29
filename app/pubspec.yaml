@@ -19,6 +19,7 @@ dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/app_logo.png
     - assets/doomsday_poster.png
     - assets/district_logo.png
     - assets/bms_logo.png
