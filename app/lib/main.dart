@@ -763,8 +763,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     );
   }
 
-  // Parses showtime string into minutes since midnight for strict FDFS ordering
-  static int _parseTimeToMinutes(String timeStr) {
+  // Parses showtime string into minutes since midnight for strict chronological ordering
+  static int parseTimeToMinutes(String timeStr) {
     try {
       final clean = timeStr.trim().toUpperCase();
       final isPm = clean.endsWith('PM');
@@ -817,146 +817,200 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
           SafeArea(
             child: Column(
               children: [
-                // ── Top Header Bar (Human Design Layout) ──────────────────────
+                // ── Top Header Bar (Spacious Human-Centered Design) ──────────
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 12, 16, 6),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  AppStrings.get('app_title', lang),
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                    letterSpacing: 0.3,
+                      // Top Row: Title + Action Controls (No Overlap)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          // App Branding
+                          Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: const Color(0xFF00E676), width: 1.2),
+                                ),
+                                child: const Center(
+                                  child: Icon(Icons.shield_outlined, color: Color(0xFF00E676), size: 18),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                AppStrings.get('app_title', lang),
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          // Right Actions Group
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Admin Shield Button (if admin)
+                              if (isAdmin) ...[
+                                IconButton(
+                                  tooltip: AppStrings.get('admin_panel', lang),
+                                  visualDensity: VisualDensity.compact,
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: const Color(0xFF00E676).withValues(alpha: 0.18),
+                                    foregroundColor: const Color(0xFF00E676),
+                                    padding: const EdgeInsets.all(6),
+                                  ),
+                                  onPressed: _openAdminPanel,
+                                  icon: const Icon(Icons.admin_panel_settings, size: 18),
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+
+                              // Language Toggle Pill
+                              InkWell(
+                                onTap: widget.onToggleLang,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14171E),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: const Color(0xFF232733)),
+                                  ),
+                                  child: Text(
+                                    lang == 'en' ? 'தமிழ்' : 'EN',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF00E676),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                // Live pulse badge
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              ),
+
+                              const SizedBox(width: 5),
+
+                              // Music On / Off Button
+                              InkWell(
+                                onTap: _handleMusicToggle,
+                                borderRadius: BorderRadius.circular(8),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF00E676).withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: const Color(0xFF00E676), width: 0.8),
+                                    color: _alarmActive ? Colors.redAccent : const Color(0xFF14171E),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: _alarmActive ? Colors.redAccent : const Color(0xFF232733),
+                                    ),
+                                    boxShadow: _alarmActive
+                                        ? [
+                                            BoxShadow(
+                                              color: Colors.redAccent.withValues(alpha: 0.5),
+                                              blurRadius: 8,
+                                              spreadRadius: 1,
+                                            )
+                                          ]
+                                        : null,
                                   ),
-                                  child: const Row(
+                                  child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.fiber_manual_record, color: Color(0xFF00E676), size: 7),
-                                      SizedBox(width: 4),
+                                      Icon(
+                                        _alarmActive ? Icons.volume_off_rounded : Icons.notifications_active_outlined,
+                                        size: 14,
+                                        color: _alarmActive ? Colors.white : const Color(0xFF00E676),
+                                      ),
+                                      const SizedBox(width: 4),
                                       Text(
-                                        'LIVE 30S',
+                                        _alarmActive ? 'OFF MUSIC' : 'TEST',
                                         style: TextStyle(
-                                          color: Color(0xFF00E676),
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.5,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w900,
+                                          color: _alarmActive ? Colors.white : const Color(0xFF00E676),
+                                          letterSpacing: 0.3,
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                const Icon(Icons.location_on, size: 12, color: Color(0xFF00E676)),
-                                const SizedBox(width: 3),
-                                Text(
-                                  AppStrings.get('subtitle', lang),
-                                  style: const TextStyle(fontSize: 11, color: Colors.white60),
+                              ),
+
+                              const SizedBox(width: 3),
+
+                              // Logout Button
+                              IconButton(
+                                tooltip: 'Sign Out',
+                                visualDensity: VisualDensity.compact,
+                                style: IconButton.styleFrom(
+                                  foregroundColor: Colors.white54,
+                                  padding: const EdgeInsets.all(6),
                                 ),
-                              ],
-                            ),
-                          ],
-                        ),
+                                onPressed: widget.onSignOut,
+                                icon: const Icon(Icons.logout, size: 17),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
 
-                      // Admin Shield Button (if admin)
-                      if (isAdmin) ...[
-                        IconButton.filledTonal(
-                          tooltip: AppStrings.get('admin_panel', lang),
-                          style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xFF00E676).withValues(alpha: 0.16),
-                            foregroundColor: const Color(0xFF00E676),
-                            padding: const EdgeInsets.all(8),
-                          ),
-                          onPressed: _openAdminPanel,
-                          icon: const Icon(Icons.admin_panel_settings, size: 20),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
+                      const SizedBox(height: 8),
 
-                      // Language Toggle Pill
-                      InkWell(
-                        onTap: widget.onToggleLang,
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF14171E),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFF232733)),
+                      // Sub-Bar: Live Badge, Location/Date, Platform Indicators
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: const Color(0xFF00E676), width: 0.8),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.fiber_manual_record, color: Color(0xFF00E676), size: 6),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'LIVE 30S',
+                                      style: TextStyle(
+                                        color: Color(0xFF00E676),
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 0.5,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Icon(Icons.location_on, size: 12, color: Color(0xFF00E676)),
+                              const SizedBox(width: 3),
+                              Text(
+                                AppStrings.get('subtitle', lang),
+                                style: const TextStyle(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w500),
+                              ),
+                            ],
                           ),
-                          child: Text(
-                            lang == 'en' ? 'தமிழ்' : 'English',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF00E676),
-                            ),
+                          Row(
+                            children: [
+                              _buildMiniPlatformDot('District', const Color(0xFF3B82F6)),
+                              const SizedBox(width: 6),
+                              _buildMiniPlatformDot('BookMyShow', const Color(0xFFE53935)),
+                            ],
                           ),
-                        ),
-                      ),
-
-                      const SizedBox(width: 4),
-
-                      // Music On / Off Button in Top App Bar
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _alarmActive ? Colors.redAccent : const Color(0xFF14171E),
-                          foregroundColor: _alarmActive ? Colors.white : const Color(0xFF00E676),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            side: BorderSide(
-                              color: _alarmActive ? Colors.redAccent : const Color(0xFF232733),
-                            ),
-                          ),
-                          elevation: _alarmActive ? 4 : 0,
-                        ),
-                        onPressed: _handleMusicToggle,
-                        icon: Icon(
-                          _alarmActive ? Icons.volume_off_rounded : Icons.notifications_active_outlined,
-                          size: 16,
-                        ),
-                        label: Text(
-                          _alarmActive ? 'OFF MUSIC' : 'TEST',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: _alarmActive ? 0.6 : 0.3,
-                          ),
-                        ),
-                      ),
-
-                      // Logout Button
-                      IconButton(
-                        tooltip: 'Sign Out',
-                        style: IconButton.styleFrom(
-                          foregroundColor: Colors.white54,
-                          padding: const EdgeInsets.all(8),
-                        ),
-                        onPressed: widget.onSignOut,
-                        icon: const Icon(Icons.logout, size: 18),
+                        ],
                       ),
                     ],
                   ),
@@ -1096,15 +1150,15 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       // Compute FDFS: STRICTLY morning shows before 12:00 PM sorted ascending!
                       final fdfsShows = rawShows.where((s) {
                         final time = s['showtime'] as String? ?? '';
-                        final mins = _parseTimeToMinutes(time);
+                        final mins = parseTimeToMinutes(time);
                         // Morning shows between 04:00 AM (240 mins) and 11:59 AM (719 mins)
                         return mins >= 240 && mins < 720;
                       }).toList();
 
                       // Sort chronologically (06:00 AM < 06:10 AM < 06:30 AM < 09:35 AM)
                       fdfsShows.sort((a, b) {
-                        final mA = _parseTimeToMinutes(a['showtime'] as String? ?? '');
-                        final mB = _parseTimeToMinutes(b['showtime'] as String? ?? '');
+                        final mA = parseTimeToMinutes(a['showtime'] as String? ?? '');
+                        final mB = parseTimeToMinutes(b['showtime'] as String? ?? '');
                         return mA.compareTo(mB);
                       });
 
@@ -1379,7 +1433,15 @@ class CinemaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final firstShow = shows.first;
+    // Sort shows strictly chronologically ascending (06:00 AM < 09:00 AM < 01:00 PM < 04:30 PM)
+    final sortedShows = List<Map<String, dynamic>>.from(shows);
+    sortedShows.sort((a, b) {
+      final tA = _MainCinemaScreenState.parseTimeToMinutes(a['showtime'] as String? ?? '');
+      final tB = _MainCinemaScreenState.parseTimeToMinutes(b['showtime'] as String? ?? '');
+      return tA.compareTo(tB);
+    });
+
+    final firstShow = sortedShows.first;
     final platform = firstShow['platform'] as String? ?? 'district';
     final areaPart = cinemaName.contains(',') ? cinemaName.split(',').sublist(1).join(',').trim() : 'Chennai';
 
@@ -1416,7 +1478,7 @@ class CinemaCard extends StatelessWidget {
                     style: const TextStyle(
                       color: Color(0xFF00E676),
                       fontWeight: FontWeight.w900,
-                      fontSize: 14,
+                      fontSize: 13,
                     ),
                   ),
                 ),
@@ -1472,11 +1534,16 @@ class CinemaCard extends StatelessWidget {
 
           const SizedBox(height: 12),
 
-          // ── Flowing wrap of rounded Showtime Buttons (Pills) ─────────────
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: shows.map((s) => _buildShowtimePill(context, s)).toList(),
+          // ── Horizontal Scroll of Rounded Showtime Buttons matching Reference Screenshot ──
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: sortedShows.map((s) => Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: _buildShowtimePill(context, s),
+              )).toList(),
+            ),
           ),
         ],
       ),
@@ -1499,6 +1566,9 @@ class CinemaCard extends StatelessWidget {
     final avail = show['available_seats'] as int? ?? 0;
     final isAvailable = avail > 0 || (show['status'] == 'available');
 
+    final mins = _MainCinemaScreenState.parseTimeToMinutes(showtime);
+    final isMorning = mins < 720;
+
     final color = isAvailable ? const Color(0xFF00E676) : Colors.white38;
     final borderColor = isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.45) : const Color(0xFF262A34);
 
@@ -1509,49 +1579,76 @@ class CinemaCard extends StatelessWidget {
         Clipboard.setData(ClipboardData(text: bookingUrl));
         _showBookingModal(context, show);
       },
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 96),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0xFF161922),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: borderColor, width: 1),
-        ),
-        child: Column(
-          children: [
-            Text(
-              showtime,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: color,
-              ),
+      borderRadius: BorderRadius.circular(12),
+      child: Column(
+        children: [
+          // Pill Box
+          Container(
+            constraints: const BoxConstraints(minWidth: 88),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF161922),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor, width: 1.2),
             ),
-            const SizedBox(height: 2),
-            Text(
-              '$lang • $fmt',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 9, color: Colors.white54, fontWeight: FontWeight.w500),
-            ),
-            if (avail > 0) ...[
-              const SizedBox(height: 2),
-              Text(
-                avail <= 30 ? '$avail left' : 'Available',
-                style: TextStyle(
-                  fontSize: 9,
-                  color: avail <= 30 ? const Color(0xFFFFB300) : const Color(0xFF00E676),
-                  fontWeight: FontWeight.bold,
+            child: Column(
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      showtime,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                    if (isMorning) ...[
+                      const SizedBox(width: 3),
+                      const Icon(Icons.wb_sunny_outlined, size: 10, color: Color(0xFFFFB300)),
+                    ],
+                  ],
                 ),
-              ),
-            ],
-          ],
-        ),
+                const SizedBox(height: 2),
+                Text(
+                  _extractAudiCode(cinemaName, fmt),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 9,
+                    color: Colors.white70,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          // Subtitle line below pill (Matching reference "MS INFINITY 3D", "Tamil • 2D")
+          Text(
+            avail > 0 && avail <= 30
+                ? '$avail left'
+                : (fmt.isNotEmpty ? '$lang • $fmt' : lang),
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w600,
+              color: avail > 0 && avail <= 30 ? const Color(0xFFFFB300) : Colors.white38,
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  String _extractAudiCode(String cinema, String fmt) {
+    if (cinema.contains('Casino')) return 'ATMOS X RGB';
+    if (cinema.contains('EGA')) return 'EGA';
+    if (cinema.contains('PVR')) return 'PVR AUDI';
+    return fmt.isNotEmpty ? fmt.toUpperCase() : 'STANDARD';
   }
 
   void _showBookingModal(BuildContext context, Map<String, dynamic> show) {
@@ -1668,6 +1765,24 @@ Widget _buildPlatformBadge(String platform, double size) {
         ),
       ],
     ),
+  );
+}
+
+Widget _buildMiniPlatformDot(String name, Color color) {
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 6,
+        height: 6,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+      ),
+      const SizedBox(width: 4),
+      Text(
+        name,
+        style: const TextStyle(fontSize: 10, color: Colors.white54, fontWeight: FontWeight.w600),
+      ),
+    ],
   );
 }
 
