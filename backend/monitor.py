@@ -80,14 +80,32 @@ def make_doc_id(platform: str, cinema: str, date: str, showtime: str,
 
 # ── Firestore helpers ─────────────────────────────────────────────────────────
 
+_seen_cache: set[str] = set()
+
+def load_initial_seen(db: firestore.Client) -> None:
+    global _seen_cache
+    try:
+        docs = db.collection(FIRESTORE_COLLECTION).stream()
+        for d in docs:
+            _seen_cache.add(d.id)
+        log.info("Initialized seen cache with %d existing bookings from Firestore.", len(_seen_cache))
+    except Exception as e:
+        log.warning("Could not pre-load seen cache: %s", e)
+
 def is_known(db: firestore.Client, doc_id: str) -> bool:
+    if doc_id in _seen_cache:
+        return True
     doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
-    return doc.exists
+    if doc.exists:
+        _seen_cache.add(doc_id)
+        return True
+    return False
 
 
 def save_booking(db: firestore.Client, booking: dict) -> None:
     doc_id = booking["doc_id"]
     db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
+    _seen_cache.add(doc_id)
     log.info("Saved new booking: %s", doc_id)
 
 
@@ -336,7 +354,8 @@ def update_monitor_status(
 
 async def run() -> None:
     db = init_firebase()
-    log.info("Doomsday Watch monitor started.")
+    load_initial_seen(db)
+    log.info("Doomsday Watch monitor started on 30-second polling interval.")
 
     async with httpx.AsyncClient() as client:
         while True:
