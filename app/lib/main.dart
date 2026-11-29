@@ -680,6 +680,37 @@ class _LoginScreenState extends State<LoginScreen> {
                             style: TextStyle(fontSize: 11, color: Colors.white38),
                           ),
                         ),
+                        const SizedBox(height: 14),
+                        Center(
+                          child: InkWell(
+                            onTap: () async {
+                              final uri = Uri.parse('https://www.linkedin.com/in/harsh-limkar/');
+                              if (await canLaunchUrl(uri)) {
+                                await launchUrl(uri, mode: LaunchMode.externalApplication);
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  Icon(Icons.link, size: 14, color: Color(0xFF00E676)),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Built by Harsh Limkar',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF00E676),
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1846,11 +1877,49 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                       return ListView.builder(
                         physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(16, 6, 16, 80),
-                        itemCount: 1 + (cinemaNames.isEmpty ? 1 : cinemaNames.length),
+                        itemCount: 2 + (cinemaNames.isEmpty ? 1 : cinemaNames.length),
                         itemBuilder: (context, index) {
                           // Item 0: FDFS Top Highlight Card
                           if (index == 0) {
                             return _buildFDFSHeader(fdfsShows, lang);
+                          }
+
+                          // Last Item: Built by Harsh Limkar Footer
+                          final lastIndex = 1 + (cinemaNames.isEmpty ? 1 : cinemaNames.length);
+                          if (index == lastIndex) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 24, bottom: 40),
+                              child: Center(
+                                child: InkWell(
+                                  onTap: () async {
+                                    final uri = Uri.parse('https://www.linkedin.com/in/harsh-limkar/');
+                                    if (await canLaunchUrl(uri)) {
+                                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                                    }
+                                  },
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: const [
+                                        Icon(Icons.link, size: 16, color: Color(0xFF00E676)),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Built by Harsh Limkar',
+                                          style: TextStyle(
+                                            color: Color(0xFF00E676),
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: 0.3,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
                           }
 
                           if (cinemaNames.isEmpty) {
