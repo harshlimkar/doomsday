@@ -753,17 +753,24 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
       backgroundColor: const Color(0xFF08090C),
       body: Stack(
         children: [
-          // Background subtle gradient
+          // Background Artwork Poster
+          Positioned.fill(
+            child: Image.asset(
+              'assets/doomsday_poster.png',
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+            ),
+          ),
           Positioned.fill(
             child: Container(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    Color(0xFF0D1016),
-                    Color(0xFF08090C),
-                    Color(0xFF08090C),
+                    const Color(0xFF08090C).withValues(alpha: 0.60),
+                    const Color(0xFF08090C).withValues(alpha: 0.85),
+                    const Color(0xFF08090C).withValues(alpha: 0.98),
                   ],
                 ),
               ),

@@ -30,7 +30,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID   = "doomsday_alarm_v3"
+        const val CHANNEL_ID   = "doomsday_alarm_v4"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
@@ -206,29 +206,26 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to vibrate", e)
             }
 
-            // D. Play high-impact alarm sound looping continuously via MediaPlayer
+            // D. Play main ringtone looping continuously via MediaPlayer
             try {
                 if (mediaPlayer == null) {
-                    val rawResId = context.resources.getIdentifier("doomsday_alarm", "raw", context.packageName)
-                    if (rawResId != 0) {
-                        try {
-                            mediaPlayer = MediaPlayer.create(context, rawResId).apply {
-                                setAudioAttributes(
-                                    AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_ALARM)
-                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                        .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
-                                        .build()
-                                )
-                                isLooping = true
-                                setVolume(1.0f, 1.0f)
-                                start()
-                            }
-                            Log.d(TAG, "MediaPlayer started bundled doomsday_alarm sound")
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Failed to play raw alarm, falling back to Ringtone", e)
-                            mediaPlayer = null
+                    try {
+                        mediaPlayer = MediaPlayer.create(context, R.raw.to_me_my_x_men).apply {
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
+                                    .build()
+                            )
+                            isLooping = true
+                            setVolume(1.0f, 1.0f)
+                            start()
                         }
+                        Log.d(TAG, "MediaPlayer successfully started ringtone: to_me_my_x_men")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to play R.raw.to_me_my_x_men, falling back to Ringtone", e)
+                        mediaPlayer = null
                     }
 
                     if (mediaPlayer == null) {
@@ -270,13 +267,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 if (nm.getNotificationChannel(CHANNEL_ID) != null) return
 
-                val rawResId = context.resources.getIdentifier("doomsday_alarm", "raw", context.packageName)
-                val soundUri = if (rawResId != 0) {
-                    Uri.parse("android.resource://${context.packageName}/$rawResId")
-                } else {
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                }
+                val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.to_me_my_x_men}")
                 val audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
