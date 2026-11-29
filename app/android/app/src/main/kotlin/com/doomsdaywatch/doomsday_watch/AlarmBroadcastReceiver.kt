@@ -8,56 +8,123 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * Receives the repeating alarm intent every 30 s and plays sound + vibration.
- * Also creates the notification so the user sees it on the lock screen.
+ * Handles persistent repeating alarm, continuous loud audio via MediaPlayer,
+ * wakes the screen if locked via PowerManager WakeLock, and creates full-screen intent.
  */
 class AlarmBroadcastReceiver : BroadcastReceiver() {
 
     companion object {
+        private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID   = "doomsday_alarm"
+        const val CHANNEL_ID   = "doomsday_alarm_v3"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
 
-        /** Schedule the first (and recurring) alarm. */
+        private var mediaPlayer: MediaPlayer? = null
+        private var wakeLock: PowerManager.WakeLock? = null
+
+        /** Schedule the repeating alarm and start audio immediately. */
         fun schedule(context: Context) {
-            cancel(context)                        // clear any stale alarm
+            Log.d(TAG, "schedule() called")
+            cancel(context)
+
+            // 1. Create notification channel
+            createChannel(context)
+
+            // 2. Play continuous audio, wake screen & vibrate
+            playAlarm(context)
+
+            // 3. Show lock screen notification with STOP action
+            showNotification(context)
+
+            // 4. Schedule recurring triggers
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pi = alarmIntent(context)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
-                am.setRepeating(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis(),
-                    INTERVAL_MS,
+                    System.currentTimeMillis() + INTERVAL_MS,
                     pi,
                 )
             } else {
                 am.setRepeating(
                     AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis(),
+                    System.currentTimeMillis() + INTERVAL_MS,
                     INTERVAL_MS,
                     pi,
                 )
             }
         }
 
-        /** Cancel all pending alarms and silence audio. */
+        /** Cancel all pending alarms, silence media player and dismiss notification. */
         fun cancel(context: Context) {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            am.cancel(alarmIntent(context))
-            // dismiss notification
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIF_ID)
+            Log.d(TAG, "cancel() called")
+            // 1. Stop MediaPlayer
+            try {
+                mediaPlayer?.let {
+                    if (it.isPlaying) it.stop()
+                    it.reset()
+                    it.release()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error stopping mediaPlayer", e)
+            }
+            mediaPlayer = null
+
+            // 2. Stop Vibrator
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator?.cancel()
+                } else {
+                    @Suppress("DEPRECATION")
+                    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    v?.cancel()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error stopping vibrator", e)
+            }
+
+            // 3. Release WakeLock
+            try {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock?.release()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error releasing wakeLock", e)
+            }
+            wakeLock = null
+
+            // 4. Cancel AlarmManager
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                am.cancel(alarmIntent(context))
+            } catch (e: Exception) {
+                Log.e(TAG, "Error cancelling alarm", e)
+            }
+
+            // 5. Cancel Notification
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_ID)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error cancelling notification", e)
+            }
         }
 
         private fun alarmIntent(context: Context): PendingIntent {
@@ -69,104 +136,185 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
+
+        fun playAlarm(context: Context) {
+            // A. Acquire wake lock to wake screen if phone is locked
+            try {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (wakeLock == null) {
+                    @Suppress("DEPRECATION")
+                    wakeLock = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                        "DoomsdayWatch:AlarmWakeLock"
+                    )
+                }
+                if (wakeLock?.isHeld != true) {
+                    wakeLock?.acquire(120_000L) // 2 minutes wake lock
+                    Log.d(TAG, "WakeLock acquired")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to acquire WakeLock", e)
+            }
+
+            // B. Ensure alarm audio stream has audible volume
+            try {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+                if (currentVol < (maxVol * 0.6).toInt()) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, (maxVol * 0.85).toInt().coerceAtLeast(1), 0)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to adjust volume", e)
+            }
+
+            // C. Vibrate continuously (repeat pattern)
+            try {
+                val pattern = longArrayOf(0, 1000, 400, 1000, 400)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                    vm.defaultVibrator.vibrate(
+                        VibrationEffect.createWaveform(pattern, 0)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        v.vibrate(pattern, 0)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to vibrate", e)
+            }
+
+            // D. Play alarm sound looping continuously via MediaPlayer
+            try {
+                if (mediaPlayer == null) {
+                    var alertUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    if (alertUri == null) {
+                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    }
+                    if (alertUri == null) {
+                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    }
+
+                    if (alertUri != null) {
+                        mediaPlayer = MediaPlayer().apply {
+                            setDataSource(context, alertUri)
+                            setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            isLooping = true
+                            prepare()
+                            start()
+                        }
+                        Log.d(TAG, "MediaPlayer started looping alarm")
+                    }
+                } else if (mediaPlayer?.isPlaying != true) {
+                    mediaPlayer?.start()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to play MediaPlayer alarm", e)
+            }
+        }
+
+        fun createChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+
+                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    "Doomsday Critical Alarm",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Loud repeating alarm when Avengers Doomsday tickets become available"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 1000, 400, 1000, 400)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    setBypassDnd(true)
+                    setSound(soundUri, audioAttributes)
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+
+        fun showNotification(context: Context) {
+            val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
+                action = ACTION_STOP
+            }
+            val stopPi = PendingIntent.getBroadcast(
+                context, REQUEST_CODE + 1, stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            // Launch app on tap & as full-screen intent when locked
+            val openIntent = context.packageManager
+                .getLaunchIntentForPackage(context.packageName)
+                ?.apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                }
+            val openPi = PendingIntent.getActivity(
+                context, 0, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("🚨 AVENGERS: DOOMSDAY TICKETS OPEN!")
+                .setContentText("Chennai tickets detected! Tap to open, STOP to silence.")
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(false)
+                .setOngoing(true)
+                .setContentIntent(openPi)
+                .setFullScreenIntent(openPi, true)
+                .addAction(android.R.drawable.ic_media_pause, "STOP ALARM", stopPi)
+                .build()
+
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, notif)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        Log.d(TAG, "onReceive action: ${intent.action}")
         when (intent.action) {
             ACTION_STOP -> {
                 cancel(context)
-                return
+                val prefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
+                prefs.edit().putBoolean("alarm_active", false).apply()
             }
             ACTION_ALARM -> {
                 createChannel(context)
                 playAlarm(context)
                 showNotification(context)
+
+                // Reschedule for next tick if still active
+                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                val pi = alarmIntent(context)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        System.currentTimeMillis() + INTERVAL_MS,
+                        pi,
+                    )
+                }
             }
         }
-    }
-
-    // ── Notification channel ──────────────────────────────────────────────────
-
-    private fun createChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Doomsday Alarm",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                setSound(alarmUri, attrs)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 300, 500)
-            }
-            nm.createNotificationChannel(ch)
-        }
-    }
-
-    // ── Alarm sound + vibration ───────────────────────────────────────────────
-
-    private fun playAlarm(context: Context) {
-        // Vibrate
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vm.defaultVibrator.vibrate(
-                VibrationEffect.createWaveform(longArrayOf(0, 500, 300, 500), -1)
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 300, 500), -1))
-            } else {
-                @Suppress("DEPRECATION")
-                v.vibrate(longArrayOf(0, 500, 300, 500), -1)
-            }
-        }
-    }
-
-    // ── Notification with STOP action ─────────────────────────────────────────
-
-    private fun showNotification(context: Context) {
-        val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPi = PendingIntent.getBroadcast(
-            context, REQUEST_CODE + 1, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        // Tapping the notification opens the app
-        val openIntent = context.packageManager
-            .getLaunchIntentForPackage(context.packageName)
-            ?.apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP }
-        val openPi = PendingIntent.getActivity(
-            context, 0, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-
-        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("🎬 Tickets Available!")
-            .setContentText("Avengers: Doomsday – tap to open app, STOP to silence")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setSound(alarmUri)
-            .setVibrate(longArrayOf(0, 500, 300, 500))
-            .setAutoCancel(false)
-            .setOngoing(true)
-            .setContentIntent(openPi)
-            .addAction(android.R.drawable.ic_media_pause, "STOP", stopPi)
-            .build()
-
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, notif)
     }
 }

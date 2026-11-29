@@ -96,54 +96,81 @@ class _WatchScreenState extends State<WatchScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Header Title & Movie Badge ───────────────────────────────
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: Stack(
+        children: [
+          // ── Doomsday Background Poster with Vignette Overlay ─────────
+          Positioned.fill(
+            child: Image.asset(
+              'assets/doomsday_poster.png',
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+            ),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    const Color(0xFF0D0D0D).withValues(alpha: 0.40),
+                    const Color(0xFF0D0D0D).withValues(alpha: 0.75),
+                    const Color(0xFF0D0D0D).withValues(alpha: 0.92),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // ── Main UI Content ───────────────────────────────────────────────
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  // ── Header Title & Movie Badge ───────────────────────────
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Doomsday Watch',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFE53935),
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.location_on, size: 13, color: Colors.white54),
-                          const SizedBox(width: 3),
                           const Text(
-                            'Chennai · 17 Dec 2026',
-                            style: TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w500),
+                            'Doomsday Watch',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFE53935),
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Row(
+                            children: [
+                              const Icon(Icons.location_on, size: 13, color: Colors.white54),
+                              const SizedBox(width: 3),
+                              const Text(
+                                'Chennai · 17 Dec 2026',
+                                style: TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.w500),
+                              ),
+                            ],
                           ),
                         ],
                       ),
+                      // Test Alarm Quick Trigger
+                      FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF262626),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: _startAlarm,
+                        icon: const Icon(Icons.notifications_active, size: 16, color: Color(0xFFE53935)),
+                        label: const Text('Test Alarm', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      ),
                     ],
                   ),
-                  // Test Alarm Quick Trigger
-                  FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF262626),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    ),
-                    onPressed: _startAlarm,
-                    icon: const Icon(Icons.notifications_active, size: 16, color: Color(0xFFE53935)),
-                    label: const Text('Test Alarm', style: TextStyle(fontSize: 12, color: Colors.white)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
+                  const SizedBox(height: 16),
 
               // ── Live Status Card ──────────────────────────────────────────
               StreamBuilder<DocumentSnapshot>(
@@ -246,7 +273,9 @@ class _WatchScreenState extends State<WatchScreen> {
           ),
         ),
       ),
-    );
+    ],
+  ),
+);
   }
 }
 

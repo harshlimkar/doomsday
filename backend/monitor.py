@@ -35,7 +35,7 @@ DISTRICT_URL = (
     "?frmtid=Mm5dpqTqJz&fromdate=2026-12-17"
 )
 TICKETRADAR_URL = "https://ticketradar.in/f/avengers-doomsday/chennai"
-POLL_INTERVAL_SECONDS = 60          # Only poll every 60 s
+POLL_INTERVAL_SECONDS = 30          # Only poll every 60 s
 TARGET_DATE = "2026-12-17"
 FIRESTORE_COLLECTION = "bookings"
 FCM_TOPIC = "doomsday_watch"        # App subscribes to this topic
