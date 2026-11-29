@@ -47,6 +47,11 @@ class AlarmPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val active = AlarmBroadcastReceiver.isPlaying() || prefs.getBoolean("alarm_active", false)
                 result.success(active)
             }
+            "setAlertMode" -> {
+                val mode = call.argument<String>("mode") ?: "sound_vibrate"
+                prefs.edit().putString("alert_mode", mode).apply()
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

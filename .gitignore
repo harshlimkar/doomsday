@@ -30,7 +30,9 @@ backend/.pytest_cache/
 venv/
 .venv/
 
-# IDE & OS
+# Firebase
+.firebase/
+.firebaserc.bak
 .idea/
 .vscode/
 *.swp

@@ -154,10 +154,14 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         }
 
         fun playAlarm(context: Context) {
+            val prefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
             try {
-                val prefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
+
+            val alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
+            val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
+            val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
 
             // A. Acquire wake lock to wake screen if phone is locked
             try {
@@ -177,57 +181,67 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to acquire WakeLock", e)
             }
 
-            // B. Ensure alarm audio stream has audible volume
-            try {
-                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+            // B. Ensure alarm audio stream has audible volume (if audio enabled)
+            if (shouldPlayAudio) {
+                try {
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build()
-                        )
-                        .setOnAudioFocusChangeListener { focusChange ->
-                            try {
-                                if (mediaPlayer != null && mediaPlayer?.isPlaying != true) {
-                                    mediaPlayer?.start()
-                                }
-                            } catch (_: Exception) {}
-                        }
-                        .build()
-                    audioManager.requestAudioFocus(focusRequest)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            .setOnAudioFocusChangeListener { focusChange ->
+                                try {
+                                    if (mediaPlayer != null && mediaPlayer?.isPlaying != true) {
+                                        mediaPlayer?.start()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            .build()
+                        audioManager.requestAudioFocus(focusRequest)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to adjust volume / focus", e)
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to adjust volume / focus", e)
             }
 
-            // C. Vibrate continuously (repeat pattern)
-            try {
-                val pattern = longArrayOf(0, 800, 300, 800, 300)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                    vm.defaultVibrator.vibrate(
-                        VibrationEffect.createWaveform(pattern, 0)
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            // C. Vibrate continuously if enabled
+            if (shouldVibrate) {
+                try {
+                    val pattern = longArrayOf(0, 800, 300, 800, 300)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                        vm.defaultVibrator.vibrate(
+                            VibrationEffect.createWaveform(pattern, 0)
+                        )
                     } else {
                         @Suppress("DEPRECATION")
-                        v.vibrate(pattern, 0)
+                        val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            v.vibrate(pattern, 0)
+                        }
                     }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to vibrate", e)
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to vibrate", e)
             }
 
-            // D. Play main ringtone looping continuously via MediaPlayer (Strict Singleton)
+            // D. Play main ringtone if audio enabled
+            if (!shouldPlayAudio) {
+                Log.d(TAG, "Alert mode is vibrate_only; skipping audio playback")
+                return
+            }
+
+            // Play main ringtone looping continuously via MediaPlayer (Strict Singleton)
             try {
                 if (mediaPlayer?.isPlaying == true) {
                     Log.d(TAG, "MediaPlayer is already playing, skipping duplicate play")

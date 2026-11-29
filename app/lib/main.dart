@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -6,9 +7,25 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'firebase_options.dart';
 import 'localization.dart';
 import 'auth_service.dart';
+
+// Direct link launcher for District & BookMyShow across Web and Mobile
+Future<void> launchBookingUrl(String url) async {
+  if (url.isEmpty) return;
+  try {
+    final uri = Uri.parse(url.trim());
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else {
+      await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+  } catch (_) {
+    Clipboard.setData(ClipboardData(text: url));
+  }
+}
 
 // ── Native MethodChannel to Kotlin alarm ─────────────────────────────────────
 const _alarmChannel = MethodChannel('com.doomsdaywatch/alarm');
@@ -35,7 +52,9 @@ void main() async {
     debugPrint("dotenv load warning: $e");
   }
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  FirebaseMessaging.onBackgroundMessage(_fcmBackgroundHandler);
+  if (!kIsWeb) {
+    FirebaseMessaging.onBackgroundMessage(_fcmBackgroundHandler);
+  }
   runApp(const DoomsdayWatchApp());
 }
 
@@ -701,6 +720,10 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   String _selectedPlatform = 'all';      // 'all' | 'district' | 'bookmyshow'
   Set<String> _favoriteCinemas = {};
 
+  // Alert mode: 'sound_vibrate' | 'sound_only' | 'vibrate_only'
+  String _alertMode = 'sound_vibrate';
+  bool _showOnboarding = false;
+
   // Tracks which cinema/showtime opened tickets when alarm fires
   String? _alertCinema;
   String? _alertShowtime;
@@ -716,6 +739,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadFavorites();
+    _loadAlertMode();
+    _checkOnboarding();
     _setupFCM();
     _startPlaybackSync();
   }
@@ -728,6 +753,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   }
 
   void _startPlaybackSync() {
+    if (kIsWeb) return;
     _syncAlarmState();
     _playbackSyncTimer = Timer.periodic(const Duration(milliseconds: 800), (_) {
       _syncAlarmState();
@@ -735,6 +761,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   }
 
   Future<void> _syncAlarmState() async {
+    if (kIsWeb) return;
     try {
       final bool? isPlaying = await _alarmChannel.invokeMethod<bool>('isPlaying');
       if (mounted && isPlaying != null && isPlaying != _alarmActive) {
@@ -763,6 +790,38 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     if (mounted) setState(() => _favoriteCinemas = favList.toSet());
   }
 
+  Future<void> _loadAlertMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
+    if (mounted) setState(() => _alertMode = mode);
+  }
+
+  Future<void> _setAlertMode(String mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('alert_mode', mode);
+    setState(() => _alertMode = mode);
+    if (!kIsWeb) {
+      try {
+        await _alarmChannel.invokeMethod('setAlertMode', {'mode': mode});
+      } catch (_) {}
+    }
+    HapticFeedback.selectionClick();
+  }
+
+  Future<void> _checkOnboarding() async {
+    final prefs = await SharedPreferences.getInstance();
+    final done = prefs.getBool('onboarding_complete') ?? false;
+    if (!done && mounted) {
+      setState(() => _showOnboarding = true);
+    }
+  }
+
+  Future<void> _completeOnboarding() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('onboarding_complete', true);
+    if (mounted) setState(() => _showOnboarding = false);
+  }
+
   Future<void> _toggleFavorite(String cinemaName) async {
     HapticFeedback.selectionClick();
     final prefs = await SharedPreferences.getInstance();
@@ -777,18 +836,24 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   }
 
   Future<void> _setupFCM() async {
-    final fcm = FirebaseMessaging.instance;
-    await fcm.requestPermission();
-    await fcm.subscribeToTopic('doomsday_watch');
+    try {
+      final fcm = FirebaseMessaging.instance;
+      await fcm.requestPermission();
+      if (!kIsWeb) {
+        await fcm.subscribeToTopic('doomsday_watch');
+      }
 
-    _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
-      final data = msg.data;
-      final cinema = data['cinema'] ?? msg.notification?.title ?? 'Cinema';
-      final showtime = data['showtime'] ?? '';
-      final fmt = data['format'] ?? '';
-      final url = data['booking_url'] ?? '';
-      _startAlarm(cinema: cinema, showtime: showtime, format: fmt, url: url);
-    });
+      _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
+        final data = msg.data;
+        final cinema = data['cinema'] ?? msg.notification?.title ?? 'Cinema';
+        final showtime = data['showtime'] ?? '';
+        final fmt = data['format'] ?? '';
+        final url = data['booking_url'] ?? '';
+        _startAlarm(cinema: cinema, showtime: showtime, format: fmt, url: url);
+      });
+    } catch (e) {
+      debugPrint("FCM setup notice: $e");
+    }
   }
 
   Future<void> _startAlarm({String? cinema, String? showtime, String? format, String? url}) async {
@@ -808,20 +873,24 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
       });
     }
 
-    try {
-      await _alarmChannel.invokeMethod('start', {
-        'cinema': chosenCinema,
-        'showtime': chosenShowtime,
-        'format': chosenFormat,
-      });
-    } catch (_) {}
+    if (!kIsWeb) {
+      try {
+        await _alarmChannel.invokeMethod('start', {
+          'cinema': chosenCinema,
+          'showtime': chosenShowtime,
+          'format': chosenFormat,
+        });
+      } catch (_) {}
+    }
   }
 
   Future<void> _stopAlarm() async {
     HapticFeedback.mediumImpact();
-    try {
-      await _alarmChannel.invokeMethod('stop');
-    } catch (_) {}
+    if (!kIsWeb) {
+      try {
+        await _alarmChannel.invokeMethod('stop');
+      } catch (_) {}
+    }
     if (mounted) setState(() => _alarmActive = false);
   }
 
@@ -839,6 +908,322 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AdminDashboardScreen(langCode: widget.langCode),
+      ),
+    );
+  }
+
+  void _showSettingsSheet() {
+    HapticFeedback.lightImpact();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF12141A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40, height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Row(
+                    children: [
+                      Icon(Icons.settings, color: Color(0xFF00E676), size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        'ALERT SETTINGS',
+                        style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w900, color: Colors.white,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Choose how you want to be alerted when tickets open.',
+                    style: TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+                  const SizedBox(height: 18),
+                  _buildAlertModeOption(
+                    icon: Icons.volume_up_rounded,
+                    label: 'Sound + Vibration',
+                    subtitle: 'X-Men theme + vibration alert',
+                    value: 'sound_vibrate',
+                    setSheetState: setSheetState,
+                  ),
+                  const SizedBox(height: 8),
+                  _buildAlertModeOption(
+                    icon: Icons.volume_up_rounded,
+                    label: 'Sound Only',
+                    subtitle: 'X-Men theme at max volume',
+                    value: 'sound_only',
+                    setSheetState: setSheetState,
+                  ),
+                  const SizedBox(height: 8),
+                  _buildAlertModeOption(
+                    icon: Icons.vibration,
+                    label: 'Vibrate Only',
+                    subtitle: 'Silent mode — vibration pattern alert',
+                    value: 'vibrate_only',
+                    setSheetState: setSheetState,
+                  ),
+                  const SizedBox(height: 16),
+                  InkWell(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      setState(() => _showOnboarding = true);
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14171E),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35)),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.help_outline, color: Color(0xFF00E676), size: 20),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('App Instructions & Guide', style: TextStyle(
+                                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold,
+                                )),
+                                SizedBox(height: 2),
+                                Text('How alarms, ringtones & bookings work', style: TextStyle(
+                                  color: Colors.white54, fontSize: 10,
+                                )),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.arrow_forward_ios, color: Colors.white38, size: 12),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildAlertModeOption({
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required String value,
+    required StateSetter setSheetState,
+  }) {
+    final isSelected = _alertMode == value;
+    return InkWell(
+      onTap: () {
+        _setAlertMode(value);
+        setSheetState(() {});
+      },
+      borderRadius: BorderRadius.circular(14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? const Color(0xFF00E676).withValues(alpha: 0.15)
+              : Colors.black.withValues(alpha: 0.3),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF00E676) : Colors.white.withValues(alpha: 0.1),
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: isSelected ? const Color(0xFF00E676) : Colors.white54, size: 22),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w700,
+                    color: isSelected ? const Color(0xFF00E676) : Colors.white,
+                  )),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                ],
+              ),
+            ),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 22, height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isSelected ? const Color(0xFF00E676) : Colors.transparent,
+                border: Border.all(
+                  color: isSelected ? const Color(0xFF00E676) : Colors.white38,
+                  width: 2,
+                ),
+              ),
+              child: isSelected
+                  ? const Icon(Icons.check, size: 14, color: Colors.black)
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOnboardingOverlay() {
+    return Container(
+      color: Colors.black.withValues(alpha: 0.95),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Align(
+                alignment: Alignment.topRight,
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white70, size: 24),
+                  onPressed: _completeOnboarding,
+                ),
+              ),
+              Container(
+                width: 76, height: 76,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: const Color(0xFF00E676), width: 2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF00E676).withValues(alpha: 0.3),
+                      blurRadius: 24, spreadRadius: 2,
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset('assets/app_logo.png', fit: BoxFit.cover),
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Welcome to\nDOOMSDAY WATCH',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 24, fontWeight: FontWeight.w900, color: Colors.white,
+                  height: 1.2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Your Avengers: Doomsday ticket radar',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: Color(0xFF00E676), fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 32),
+
+              _buildOnboardingStep(
+                icon: Icons.radar,
+                title: 'Real-Time Monitoring',
+                description: 'Scans District & BookMyShow every 30 seconds for ticket availability across all Chennai cinemas.',
+              ),
+              _buildOnboardingStep(
+                icon: Icons.notifications_active,
+                title: 'Instant Alarm Alert',
+                description: 'When tickets open, the X-Men theme blasts at max volume — even on silent mode — so you never miss it.',
+              ),
+              _buildOnboardingStep(
+                icon: Icons.open_in_new,
+                title: 'One-Tap Booking',
+                description: 'Tap any showtime → opens the booking page directly in District or BookMyShow. No link copying needed.',
+              ),
+              _buildOnboardingStep(
+                icon: Icons.settings,
+                title: 'Alert Mode',
+                description: 'Choose Sound + Vibration, Sound Only, or Vibrate Only from Settings (gear icon in top bar).',
+              ),
+
+              const SizedBox(height: 28),
+
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF00E676),
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: _completeOnboarding,
+                  child: const Text(
+                    'GET STARTED',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, letterSpacing: 1),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOnboardingStep({
+    required IconData icon,
+    required String title,
+    required String description,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 42, height: 42,
+            decoration: BoxDecoration(
+              color: const Color(0xFF00E676).withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.3)),
+            ),
+            child: Icon(icon, color: const Color(0xFF00E676), size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white,
+                )),
+                const SizedBox(height: 4),
+                Text(description, style: const TextStyle(
+                  fontSize: 12, color: Colors.white60, height: 1.4,
+                )),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -979,6 +1364,23 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                                       color: Color(0xFF00E676),
                                     ),
                                   ),
+                                ),
+                              ),
+
+                              const SizedBox(width: 5),
+
+                              // Settings Gear Button
+                              InkWell(
+                                onTap: _showSettingsSheet,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF14171E),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: const Color(0xFF232733)),
+                                  ),
+                                  child: const Icon(Icons.settings, size: 15, color: Color(0xFF00E676)),
                                 ),
                               ),
 
@@ -1184,7 +1586,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                               ),
                               onPressed: () {
                                 if (_alertBookingUrl != null && _alertBookingUrl!.isNotEmpty) {
-                                  Clipboard.setData(ClipboardData(text: _alertBookingUrl!));
+                                  launchBookingUrl(_alertBookingUrl!);
                                 }
                                 _stopAlarm();
                               },
@@ -1444,6 +1846,12 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   ),
                 ),
               ),
+            ),
+
+          // ── Onboarding Overlay for New Users ─────────────────────────────
+          if (_showOnboarding)
+            Positioned.fill(
+              child: _buildOnboardingOverlay(),
             ),
         ],
       ),
@@ -1758,7 +2166,9 @@ class CinemaCard extends StatelessWidget {
       onTap: () {
         HapticFeedback.lightImpact();
         final bookingUrl = show['booking_url'] as String? ?? '';
-        Clipboard.setData(ClipboardData(text: bookingUrl));
+        if (bookingUrl.isNotEmpty) {
+          launchBookingUrl(bookingUrl);
+        }
         _showBookingModal(context, show);
       },
       borderRadius: BorderRadius.circular(12),
@@ -1883,7 +2293,7 @@ class CinemaCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Direct booking link copied to clipboard.',
+                'Tap to open booking page directly in your browser.',
                 style: TextStyle(fontSize: 12, color: Colors.white60),
               ),
               const SizedBox(height: 20),
@@ -1897,7 +2307,9 @@ class CinemaCard extends StatelessWidget {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: bookingUrl));
+                    if (bookingUrl.isNotEmpty) {
+                      launchBookingUrl(bookingUrl);
+                    }
                     Navigator.pop(ctx);
                   },
                   icon: const Icon(Icons.open_in_new, size: 18),
