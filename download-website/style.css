@@ -70,21 +70,24 @@ body {
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
-  max-width: 1200px;
+  max-width: 1400px;
   height: 100%;
   background-image: url('background.jpg');
   background-size: cover;
   background-position: center top;
-  opacity: 0.18;
-  filter: grayscale(25%) contrast(115%);
+  opacity: 0.82;
+  filter: contrast(108%) saturate(110%);
 }
 
 .backdrop-gradient {
   position: absolute;
   inset: 0;
   background: 
-    radial-gradient(ellipse 75% 45% at 50% -5%, rgba(13, 51, 34, 0.40) 0%, transparent 70%),
-    linear-gradient(180deg, rgba(6, 9, 13, 0.70) 0%, rgba(6, 9, 13, 0.95) 55%, var(--bg-deep) 100%);
+    linear-gradient(180deg, 
+      rgba(6, 9, 13, 0.65) 0%, 
+      rgba(6, 9, 13, 0.76) 40%, 
+      rgba(6, 9, 13, 0.88) 100%
+    );
 }
 
 /* --------------------------------------------------------------------------
@@ -229,7 +232,9 @@ body {
 }
 
 .download-card {
-  background: var(--bg-card);
+  background: rgba(12, 18, 25, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border-card);
   border-radius: var(--radius-lg);
   padding: 24px;
