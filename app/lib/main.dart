@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'firebase_options.dart';
 import 'localization.dart';
 import 'auth_service.dart';
@@ -14,6 +16,9 @@ const _alarmChannel = MethodChannel('com.doomsdaywatch/alarm');
 // ── FCM Background Handler (top-level) ────────────────────────────────────────
 @pragma('vm:entry-point')
 Future<void> _fcmBackgroundHandler(RemoteMessage message) async {
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (_) {}
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   if (message.notification != null || message.data.isNotEmpty) {
     try {
@@ -24,6 +29,11 @@ Future<void> _fcmBackgroundHandler(RemoteMessage message) async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (e) {
+    debugPrint("dotenv load warning: $e");
+  }
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   FirebaseMessaging.onBackgroundMessage(_fcmBackgroundHandler);
   runApp(const DoomsdayWatchApp());
@@ -40,6 +50,7 @@ class _DoomsdayWatchAppState extends State<DoomsdayWatchApp> {
   String _langCode = 'en';
 
   void _toggleLanguage() {
+    HapticFeedback.lightImpact();
     setState(() {
       _langCode = _langCode == 'en' ? 'ta' : 'en';
     });
@@ -51,14 +62,14 @@ class _DoomsdayWatchAppState extends State<DoomsdayWatchApp> {
       title: 'Doomsday Watch',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF090A0C),
+        scaffoldBackgroundColor: const Color(0xFF08090C),
         colorScheme: const ColorScheme.dark(
-          primary: Color(0xFF00E676),      // Bright green accent
-          surface: Color(0xFF131519),      // Deep card dark
+          primary: Color(0xFF00E676),
+          surface: Color(0xFF12141A),
           onPrimary: Colors.black,
         ),
-        cardColor: const Color(0xFF15171C),
-        dividerColor: const Color(0xFF22262E),
+        cardColor: const Color(0xFF14171E),
+        dividerColor: const Color(0xFF1F232D),
       ),
       home: RootNavigation(
         langCode: _langCode,
@@ -111,6 +122,7 @@ class _RootNavigationState extends State<RootNavigation> {
   }
 
   void _onSignOut() async {
+    HapticFeedback.mediumImpact();
     await AuthService.clearUser();
     setState(() {
       _currentUser = null;
@@ -121,6 +133,7 @@ class _RootNavigationState extends State<RootNavigation> {
   Widget build(BuildContext context) {
     if (_isLoading) {
       return const Scaffold(
+        backgroundColor: Color(0xFF08090C),
         body: Center(
           child: CircularProgressIndicator(color: Color(0xFF00E676)),
         ),
@@ -144,7 +157,7 @@ class _RootNavigationState extends State<RootNavigation> {
   }
 }
 
-// ── 1. Login / Registration Screen ──────────────────────────────────────────
+// ── 1. Login / Registration Screen (Human-Centered Design) ──────────────────
 
 class LoginScreen extends StatefulWidget {
   final String langCode;
@@ -169,6 +182,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _isAdminPhone = false;
   bool _isSubmitting = false;
+  bool _obscureAdminPass = true;
   String? _errorMsg;
 
   @override
@@ -199,7 +213,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _errorMsg = 'Please enter your full name');
       return;
     }
-    if (phone.length < 10) {
+    if (phone.length != 10) {
       setState(() => _errorMsg = 'Please enter a valid 10-digit mobile number');
       return;
     }
@@ -209,34 +223,41 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMsg = null;
     });
 
-    String role = 'user';
-    if (_isAdminPhone) {
-      final pass = _adminPassCtrl.text;
-      final ok = await AuthService.verifyAdminCredentials(pass);
-      if (!ok) {
-        setState(() {
-          _isSubmitting = false;
-          _errorMsg = 'Incorrect admin security password';
-        });
-        return;
-      }
-      role = 'admin';
-    }
-
     try {
-      await AuthService.registerUserInFirestore(name, phone, role);
-      await AuthService.saveUserLocally(name, phone, role);
+      if (_isAdminPhone) {
+        final pass = _adminPassCtrl.text.trim();
+        if (pass.isEmpty) {
+          setState(() {
+            _errorMsg = 'Please enter the admin security password';
+            _isSubmitting = false;
+          });
+          return;
+        }
 
-      if (mounted) {
-        widget.onLoginSuccess({'name': name, 'phone': phone, 'role': role});
+        final isValid = await AuthService.verifyAdminCredentials(pass);
+        if (!isValid) {
+          setState(() {
+            _errorMsg = 'Incorrect admin security password';
+            _isSubmitting = false;
+          });
+          return;
+        }
+
+        await AuthService.saveUserLocally(name, phone, 'admin');
+        await AuthService.registerUserInFirestore(name, phone, 'admin');
+        HapticFeedback.heavyImpact();
+        widget.onLoginSuccess({'name': name, 'phone': phone, 'role': 'admin'});
+      } else {
+        await AuthService.saveUserLocally(name, phone, 'user');
+        await AuthService.registerUserInFirestore(name, phone, 'user');
+        HapticFeedback.lightImpact();
+        widget.onLoginSuccess({'name': name, 'phone': phone, 'role': 'user'});
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSubmitting = false;
-          _errorMsg = 'Registration failed. Check network connection.';
-        });
-      }
+      setState(() {
+        _errorMsg = 'Registration failed: ${e.toString()}';
+        _isSubmitting = false;
+      });
     }
   }
 
@@ -244,9 +265,11 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final lang = widget.langCode;
     return Scaffold(
+      backgroundColor: const Color(0xFF08090C),
+      resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
-          // Background poster with dark vignette
+          // Background poster with elegant dark gradient
           Positioned.fill(
             child: Image.asset(
               'assets/doomsday_poster.png',
@@ -256,226 +279,349 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           Positioned.fill(
             child: Container(
-              color: Colors.black.withValues(alpha: 0.85),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xD908090C),
+                    Color(0xF208090C),
+                    Color(0xFF08090C),
+                  ],
+                ),
+              ),
             ),
           ),
 
           SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Language Toggle
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+            child: Column(
+              children: [
+                // Top language bar
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF00E676).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.3)),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.radar, color: Color(0xFF00E676), size: 14),
+                            SizedBox(width: 5),
+                            Text(
+                              'CHENNAI RADAR',
+                              style: TextStyle(
+                                color: Color(0xFF00E676),
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       TextButton.icon(
                         style: TextButton.styleFrom(
                           foregroundColor: const Color(0xFF00E676),
-                          backgroundColor: const Color(0xFF14161A),
+                          backgroundColor: const Color(0xFF14171E),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                            side: const BorderSide(color: Color(0xFF262B36)),
+                          ),
                         ),
                         onPressed: widget.onToggleLang,
                         icon: const Icon(Icons.language, size: 16),
-                        label: Text(lang == 'en' ? 'தமிழ்' : 'English',
-                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                        label: Text(
+                          lang == 'en' ? 'தமிழ்' : 'English',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
+                ),
 
-                  const SizedBox(height: 30),
-
-                  // App Emblem
-                  Center(
-                    child: Container(
-                      width: 80,
-                      height: 80,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF131519),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFF00E676), width: 1.5),
-                      ),
-                      child: const Icon(Icons.notifications_active,
-                          color: Color(0xFF00E676), size: 42),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  Text(
-                    AppStrings.get('login_title', lang),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    AppStrings.get('login_tagline', lang),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Color(0xFF00E676),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-
-                  const SizedBox(height: 36),
-
-                  // Form Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF14161A),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFF23262D)),
-                    ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          AppStrings.get('name_label', lang),
-                          style: const TextStyle(fontSize: 13, color: Colors.white70, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _nameCtrl,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.person_outline, color: Color(0xFF00E676), size: 20),
-                            hintText: 'Name',
-                            hintStyle: const TextStyle(color: Colors.white30),
-                            filled: true,
-                            fillColor: const Color(0xFF0B0C0E),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFF2A2E38)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFF00E676)),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: 10),
 
-                        const SizedBox(height: 18),
-
-                        Text(
-                          AppStrings.get('phone_label', lang),
-                          style: const TextStyle(fontSize: 13, color: Colors.white70, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _phoneCtrl,
-                          keyboardType: TextInputType.phone,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: InputDecoration(
-                            prefixIcon: const Icon(Icons.phone_android, color: Color(0xFF00E676), size: 20),
-                            hintText: '9xxxxxxxx0',
-                            hintStyle: const TextStyle(color: Colors.white30),
-                            filled: true,
-                            fillColor: const Color(0xFF0B0C0E),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFF2A2E38)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFF00E676)),
-                            ),
-                          ),
-                        ),
-
-                        // If admin phone is detected, ask for admin pass
-                        if (_isAdminPhone) ...[
-                          const SizedBox(height: 18),
-                          Text(
-                            AppStrings.get('admin_pass_label', lang),
-                            style: const TextStyle(fontSize: 13, color: Color(0xFF00E676), fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(height: 8),
-                          TextField(
-                            controller: _adminPassCtrl,
-                            obscureText: true,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF00E676), size: 20),
-                              hintText: 'Enter admin security password',
-                              hintStyle: const TextStyle(color: Colors.white30),
-                              filled: true,
-                              fillColor: const Color(0xFF0B0C0E),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: Color(0xFF00E676)),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: Color(0xFF00E676), width: 1.5),
-                              ),
-                            ),
-                          ),
-                        ],
-
-                        if (_errorMsg != null) ...[
-                          const SizedBox(height: 14),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        // App Emblem with subtle pulse
+                        Center(
+                          child: Container(
+                            width: 76,
+                            height: 76,
                             decoration: BoxDecoration(
-                              color: Colors.red.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.error_outline, color: Colors.redAccent, size: 16),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _errorMsg!,
-                                    style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-                                  ),
+                              color: const Color(0xFF14171E),
+                              borderRadius: BorderRadius.circular(22),
+                              border: Border.all(color: const Color(0xFF00E676), width: 1.5),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF00E676).withValues(alpha: 0.25),
+                                  blurRadius: 20,
+                                  spreadRadius: 2,
                                 ),
                               ],
                             ),
-                          ),
-                        ],
-
-                        const SizedBox(height: 24),
-
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF00E676),
-                              foregroundColor: Colors.black,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
+                            child: const Icon(
+                              Icons.notifications_active,
+                              color: Color(0xFF00E676),
+                              size: 38,
                             ),
-                            onPressed: _isSubmitting ? null : _submit,
-                            child: _isSubmitting
-                                ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                                  )
-                                : Text(
-                                    AppStrings.get('continue_btn', lang),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 15,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        Text(
+                          AppStrings.get('login_title', lang),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          AppStrings.get('login_tagline', lang),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF00E676),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+
+                        const SizedBox(height: 28),
+
+                        // Form Card
+                        Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF12141A),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFF222631)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.4),
+                                blurRadius: 18,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                AppStrings.get('name_label', lang),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _nameCtrl,
+                                style: const TextStyle(color: Colors.white, fontSize: 14),
+                                textCapitalization: TextCapitalization.words,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.person_outline, color: Color(0xFF00E676), size: 20),
+                                  hintText: 'Enter your full name',
+                                  hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                                  filled: true,
+                                  fillColor: const Color(0xFF0B0C10),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF262A34)),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF262A34)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF00E676)),
+                                  ),
+                                ),
+                              ),
+
+                              const SizedBox(height: 18),
+
+                              Text(
+                                AppStrings.get('phone_label', lang),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white70,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _phoneCtrl,
+                                keyboardType: TextInputType.phone,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(10),
+                                ],
+                                style: const TextStyle(color: Colors.white, fontSize: 14, letterSpacing: 1.1),
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.phone_android, color: Color(0xFF00E676), size: 20),
+                                  prefixText: '+91 ',
+                                  prefixStyle: const TextStyle(color: Color(0xFF00E676), fontWeight: FontWeight.bold),
+                                  hintText: '9XXXXXXXX0',
+                                  hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                                  filled: true,
+                                  fillColor: const Color(0xFF0B0C10),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF262A34)),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF262A34)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: const BorderSide(color: Color(0xFF00E676)),
+                                  ),
+                                ),
+                              ),
+
+                              // If admin phone is detected, ask for admin pass
+                              if (_isAdminPhone) ...[
+                                const SizedBox(height: 18),
+                                Text(
+                                  AppStrings.get('admin_pass_label', lang),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF00E676),
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                TextField(
+                                  controller: _adminPassCtrl,
+                                  obscureText: _obscureAdminPass,
+                                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                                  decoration: InputDecoration(
+                                    prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF00E676), size: 20),
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        _obscureAdminPass ? Icons.visibility_off : Icons.visibility,
+                                        color: Colors.white54,
+                                        size: 18,
+                                      ),
+                                      onPressed: () => setState(() => _obscureAdminPass = !_obscureAdminPass),
+                                    ),
+                                    hintText: 'Enter admin security password',
+                                    hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                                    filled: true,
+                                    fillColor: const Color(0xFF0B0C10),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: const BorderSide(color: Color(0xFF00E676)),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: const BorderSide(color: Color(0xFF00E676)),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: const BorderSide(color: Color(0xFF00E676), width: 1.5),
                                     ),
                                   ),
+                                ),
+                              ],
+
+                              if (_errorMsg != null) ...[
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.error_outline, color: Colors.redAccent, size: 16),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _errorMsg!,
+                                          style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+
+                              const SizedBox(height: 24),
+
+                              SizedBox(
+                                width: double.infinity,
+                                height: 50,
+                                child: FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF00E676),
+                                    foregroundColor: Colors.black,
+                                    elevation: 2,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  onPressed: _isSubmitting ? null : _submit,
+                                  child: _isSubmitting
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                                        )
+                                      : Text(
+                                          AppStrings.get('continue_btn', lang),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 15,
+                                            letterSpacing: 0.3,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 20),
+                        const Center(
+                          child: Text(
+                            'Critical alert alarms will trigger automatically when tickets drop.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 11, color: Colors.white38),
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
@@ -509,13 +655,35 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
   String _searchQuery = '';
   String _selectedLangFilter = 'all';    // 'all' | 'Tamil' | 'English'
   String _selectedPlatform = 'all';      // 'all' | 'district' | 'bookmyshow'
+  Set<String> _favoriteCinemas = {};
 
+  final TextEditingController _searchCtrl = TextEditingController();
   StreamSubscription? _fcmSub;
 
   @override
   void initState() {
     super.initState();
+    _loadFavorites();
     _setupFCM();
+  }
+
+  Future<void> _loadFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    final favList = prefs.getStringList('favorite_cinemas') ?? [];
+    if (mounted) setState(() => _favoriteCinemas = favList.toSet());
+  }
+
+  Future<void> _toggleFavorite(String cinemaName) async {
+    HapticFeedback.selectionClick();
+    final prefs = await SharedPreferences.getInstance();
+    setState(() {
+      if (_favoriteCinemas.contains(cinemaName)) {
+        _favoriteCinemas.remove(cinemaName);
+      } else {
+        _favoriteCinemas.add(cinemaName);
+      }
+    });
+    await prefs.setStringList('favorite_cinemas', _favoriteCinemas.toList());
   }
 
   Future<void> _setupFCM() async {
@@ -524,34 +692,56 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
     await fcm.subscribeToTopic('doomsday_watch');
 
     _fcmSub = FirebaseMessaging.onMessage.listen((msg) {
-      if (msg.notification != null) {
+      if (msg.notification != null || msg.data.isNotEmpty) {
         _startAlarm();
       }
     });
   }
 
   Future<void> _startAlarm() async {
+    HapticFeedback.heavyImpact();
     await _alarmChannel.invokeMethod('start');
     if (mounted) setState(() => _alarmActive = true);
   }
 
   Future<void> _stopAlarm() async {
+    HapticFeedback.mediumImpact();
     await _alarmChannel.invokeMethod('stop');
     if (mounted) setState(() => _alarmActive = false);
   }
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     _fcmSub?.cancel();
     super.dispose();
   }
 
   void _openAdminPanel() {
+    HapticFeedback.lightImpact();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AdminDashboardScreen(langCode: widget.langCode),
       ),
     );
+  }
+
+  // Parses showtime string into minutes since midnight for strict FDFS ordering
+  static int _parseTimeToMinutes(String timeStr) {
+    try {
+      final clean = timeStr.trim().toUpperCase();
+      final isPm = clean.endsWith('PM');
+      final isAm = clean.endsWith('AM');
+      final digits = clean.replaceAll(RegExp(r'[^\d:]'), '').split(':');
+      if (digits.length >= 2) {
+        int h = int.parse(digits[0]);
+        int m = int.parse(digits[1]);
+        if (isPm && h < 12) h += 12;
+        if (isAm && h == 12) h = 0;
+        return h * 60 + m;
+      }
+    } catch (_) {}
+    return 9999;
   }
 
   @override
@@ -560,42 +750,34 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
     final isAdmin = widget.user['role'] == 'admin';
 
     return Scaffold(
+      backgroundColor: const Color(0xFF08090C),
       body: Stack(
         children: [
-          // ── Background Poster ──────────────────────────────────────────────
+          // Background subtle gradient
           Positioned.fill(
-            child: Image.asset(
-              'assets/doomsday_poster.png',
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-            ),
-          ),
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
+            child: Container(
+              decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
-                    const Color(0xFF090A0C).withValues(alpha: 0.65),
-                    const Color(0xFF090A0C).withValues(alpha: 0.88),
-                    const Color(0xFF090A0C).withValues(alpha: 0.98),
+                    Color(0xFF0D1016),
+                    Color(0xFF08090C),
+                    Color(0xFF08090C),
                   ],
                 ),
               ),
             ),
           ),
 
-          // ── Main Scrollable Body ───────────────────────────────────────────
           SafeArea(
             child: Column(
               children: [
-                // ── Top Header Bar ──────────────────────────────────────────
+                // ── Top Header Bar (Human Design Layout) ──────────────────────
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(18, 12, 16, 6),
                   child: Row(
                     children: [
-                      // Logo & Titles
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -608,36 +790,45 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                                     fontSize: 20,
                                     fontWeight: FontWeight.w900,
                                     color: Colors.white,
-                                    letterSpacing: 0.5,
+                                    letterSpacing: 0.3,
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 8),
+                                // Live pulse badge
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFF00E676).withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(12),
                                     border: Border.all(color: const Color(0xFF00E676), width: 0.8),
                                   ),
-                                  child: const Text(
-                                    '17 DEC',
-                                    style: TextStyle(
-                                      color: Color(0xFF00E676),
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.fiber_manual_record, color: Color(0xFF00E676), size: 7),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'LIVE 30S',
+                                        style: TextStyle(
+                                          color: Color(0xFF00E676),
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 3),
                             Row(
                               children: [
                                 const Icon(Icons.location_on, size: 12, color: Color(0xFF00E676)),
                                 const SizedBox(width: 3),
                                 Text(
                                   AppStrings.get('subtitle', lang),
-                                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                                  style: const TextStyle(fontSize: 11, color: Colors.white60),
                                 ),
                               ],
                             ),
@@ -645,33 +836,34 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                         ),
                       ),
 
-                      // Admin Dashboard Button (if admin)
-                      if (isAdmin)
+                      // Admin Shield Button (if admin)
+                      if (isAdmin) ...[
                         IconButton.filledTonal(
                           tooltip: AppStrings.get('admin_panel', lang),
                           style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xFF00E676).withValues(alpha: 0.18),
+                            backgroundColor: const Color(0xFF00E676).withValues(alpha: 0.16),
                             foregroundColor: const Color(0xFF00E676),
+                            padding: const EdgeInsets.all(8),
                           ),
                           onPressed: _openAdminPanel,
                           icon: const Icon(Icons.admin_panel_settings, size: 20),
                         ),
+                        const SizedBox(width: 4),
+                      ],
 
-                      const SizedBox(width: 6),
-
-                      // Language Toggle
+                      // Language Toggle Pill
                       InkWell(
                         onTap: widget.onToggleLang,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF16181D),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFF272A32)),
+                            color: const Color(0xFF14171E),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF232733)),
                           ),
                           child: Text(
-                            lang == 'en' ? 'தமிழ்' : 'EN',
+                            lang == 'en' ? 'தமிழ்' : 'English',
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
@@ -681,22 +873,29 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                         ),
                       ),
 
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
 
-                      // Test Alarm button
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF16181D),
+                      // Test Siren Icon Button
+                      IconButton(
+                        tooltip: AppStrings.get('test_alarm', lang),
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFF14171E),
                           foregroundColor: const Color(0xFF00E676),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          side: const BorderSide(color: Color(0xFF272A32)),
+                          padding: const EdgeInsets.all(8),
                         ),
                         onPressed: _startAlarm,
-                        icon: const Icon(Icons.notifications_active, size: 15),
-                        label: Text(
-                          AppStrings.get('test_alarm', lang),
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                        icon: const Icon(Icons.notifications_active, size: 18),
+                      ),
+
+                      // Logout Button
+                      IconButton(
+                        tooltip: 'Sign Out',
+                        style: IconButton.styleFrom(
+                          foregroundColor: Colors.white54,
+                          padding: const EdgeInsets.all(8),
                         ),
+                        onPressed: widget.onSignOut,
+                        icon: const Icon(Icons.logout, size: 18),
                       ),
                     ],
                   ),
@@ -706,26 +905,36 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                   child: TextField(
+                    controller: _searchCtrl,
                     onChanged: (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
                     style: const TextStyle(color: Colors.white, fontSize: 13),
                     decoration: InputDecoration(
                       hintText: AppStrings.get('search_hint', lang),
                       hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
                       prefixIcon: const Icon(Icons.search, color: Color(0xFF00E676), size: 18),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, color: Colors.white54, size: 16),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
                       filled: true,
-                      fillColor: const Color(0xFF121418),
+                      fillColor: const Color(0xFF11141B),
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: Color(0xFF22262E)),
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF20242E)),
                       ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: const BorderSide(color: Color(0xFF22262E)),
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: Color(0xFF20242E)),
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(color: Color(0xFF00E676)),
                       ),
                     ),
@@ -735,6 +944,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                 // Filter Chips (Language & Platform)
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   child: Row(
                     children: [
@@ -749,9 +959,9 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                       _buildFilterChip('English', _selectedLangFilter == 'English', () {
                         setState(() => _selectedLangFilter = 'English');
                       }),
-                      const SizedBox(width: 14),
-                      Container(width: 1, height: 18, color: const Color(0xFF2B303A)),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
+                      Container(width: 1, height: 18, color: const Color(0xFF2A2E3A)),
+                      const SizedBox(width: 12),
                       _buildFilterChip('All Platforms', _selectedPlatform == 'all', () {
                         setState(() => _selectedPlatform = 'all');
                       }),
@@ -822,16 +1032,33 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                         cinemaGroups.putIfAbsent(cinemaName, () => []).add(s);
                       }
 
-                      // Compute FDFS (Earliest available shows)
+                      // Compute FDFS: STRICTLY morning shows before 12:00 PM sorted ascending!
                       final fdfsShows = rawShows.where((s) {
                         final time = s['showtime'] as String? ?? '';
-                        return time.contains('AM') || time.contains('06:') || time.contains('07:') || time.contains('08:') || time.contains('09:');
+                        final mins = _parseTimeToMinutes(time);
+                        // Morning shows between 04:00 AM (240 mins) and 11:59 AM (719 mins)
+                        return mins >= 240 && mins < 720;
                       }).toList();
-                      fdfsShows.sort((a, b) => (a['showtime'] as String? ?? '').compareTo(b['showtime'] as String? ?? ''));
 
+                      // Sort chronologically (06:00 AM < 06:10 AM < 06:30 AM < 09:35 AM)
+                      fdfsShows.sort((a, b) {
+                        final mA = _parseTimeToMinutes(a['showtime'] as String? ?? '');
+                        final mB = _parseTimeToMinutes(b['showtime'] as String? ?? '');
+                        return mA.compareTo(mB);
+                      });
+
+                      // Sort cinema groups: favorite cinemas first, then alphabetical
                       final cinemaNames = cinemaGroups.keys.toList();
+                      cinemaNames.sort((a, b) {
+                        final aFav = _favoriteCinemas.contains(a);
+                        final bFav = _favoriteCinemas.contains(b);
+                        if (aFav && !bFav) return -1;
+                        if (!aFav && bFav) return 1;
+                        return a.compareTo(b);
+                      });
 
                       return ListView.builder(
+                        physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(16, 6, 16, 80),
                         itemCount: 1 + (cinemaNames.isEmpty ? 1 : cinemaNames.length),
                         itemBuilder: (context, index) {
@@ -858,6 +1085,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                             cinemaName: cinemaName,
                             shows: shows,
                             langCode: lang,
+                            isFavorite: _favoriteCinemas.contains(cinemaName),
+                            onToggleFavorite: () => _toggleFavorite(cinemaName),
                           );
                         },
                       );
@@ -880,8 +1109,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
-                      color: const Color(0xFF00E676).withValues(alpha: 0.4),
-                      blurRadius: 16,
+                      color: const Color(0xFF00E676).withValues(alpha: 0.5),
+                      blurRadius: 20,
                       spreadRadius: 2,
                     ),
                   ],
@@ -921,24 +1150,28 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
 
   Widget _buildFilterChip(String label, bool isSelected, VoidCallback onTap) {
     return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      borderRadius: BorderRadius.circular(10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF00E676) : const Color(0xFF131519),
-          borderRadius: BorderRadius.circular(8),
+          color: isSelected ? const Color(0xFF00E676).withValues(alpha: 0.18) : const Color(0xFF14171E),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isSelected ? const Color(0xFF00E676) : const Color(0xFF262A33),
-            width: 1,
+            color: isSelected ? const Color(0xFF00E676) : const Color(0xFF232733),
+            width: isSelected ? 1.2 : 1,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected ? Colors.black : Colors.white70,
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+            color: isSelected ? const Color(0xFF00E676) : Colors.white70,
           ),
         ),
       ),
@@ -950,13 +1183,13 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF121418),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.6), width: 1.2),
+        color: const Color(0xFF12141A),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4), width: 1.2),
         gradient: LinearGradient(
           colors: [
-            const Color(0xFF00E676).withValues(alpha: 0.12),
-            const Color(0xFF121418),
+            const Color(0xFF00E676).withValues(alpha: 0.10),
+            const Color(0xFF12141A),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -967,8 +1200,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.stars, color: Color(0xFF00E676), size: 18),
-              const SizedBox(width: 6),
+              const Icon(Icons.stars_rounded, color: Color(0xFF00E676), size: 20),
+              const SizedBox(width: 8),
               Text(
                 AppStrings.get('fdfs_title', lang),
                 style: const TextStyle(
@@ -980,10 +1213,10 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
               ),
               const Spacer(),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: const Color(0xFF00E676),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(6),
                 ),
                 child: const Text(
                   '17 DEC 2026',
@@ -997,12 +1230,13 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
             AppStrings.get('fdfs_subtitle', lang),
             style: const TextStyle(fontSize: 11, color: Colors.white60),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-          // Horizontal scroll of earliest FDFS shows
+          // Horizontal scroll of strictly earliest morning FDFS shows
           if (fdfsShows.isNotEmpty)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
               child: Row(
                 children: fdfsShows.take(8).map((s) {
                   final time = s['showtime'] as String? ?? '—';
@@ -1013,39 +1247,43 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> {
                   final plat = s['platform'] as String? ?? '';
 
                   return Container(
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    width: 150,
+                    margin: const EdgeInsets.only(right: 10),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF191C22),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4)),
+                      color: const Color(0xFF161922),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.35)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
                               time,
                               style: const TextStyle(
-                                fontSize: 13,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF00E676),
                               ),
                             ),
-                            const SizedBox(width: 6),
                             _buildPlatformBadge(plat, 12),
                           ],
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 4),
                         Text(
                           shortCinema,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
                         ),
+                        const SizedBox(height: 2),
                         Text(
                           '$langName • $fmt',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 10, color: Colors.white54),
                         ),
                       ],
@@ -1066,17 +1304,20 @@ class CinemaCard extends StatelessWidget {
   final String cinemaName;
   final List<Map<String, dynamic>> shows;
   final String langCode;
+  final bool isFavorite;
+  final VoidCallback onToggleFavorite;
 
   const CinemaCard({
     super.key,
     required this.cinemaName,
     required this.shows,
     required this.langCode,
+    required this.isFavorite,
+    required this.onToggleFavorite,
   });
 
   @override
   Widget build(BuildContext context) {
-    // Determine platform (District or BookMyShow)
     final firstShow = shows.first;
     final platform = firstShow['platform'] as String? ?? 'district';
     final areaPart = cinemaName.contains(',') ? cinemaName.split(',').sublist(1).join(',').trim() : 'Chennai';
@@ -1085,25 +1326,28 @@ class CinemaCard extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF131519),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF23262E)),
+        color: const Color(0xFF12141A),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isFavorite ? const Color(0xFF00E676).withValues(alpha: 0.5) : const Color(0xFF1F232D),
+          width: isFavorite ? 1.2 : 1.0,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Cinema Header Row: Logo Avatar + Name & Location + Heart
+          // Cinema Header Row: Logo Avatar + Name & Location + Favorite Button
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Theater Brand Avatar (Circular)
               Container(
-                width: 42,
-                height: 42,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: const Color(0xFF1F222A),
-                  border: Border.all(color: const Color(0xFF2E333F)),
+                  color: const Color(0xFF1C2029),
+                  border: Border.all(color: const Color(0xFF2C313E)),
                 ),
                 child: Center(
                   child: Text(
@@ -1111,7 +1355,7 @@ class CinemaCard extends StatelessWidget {
                     style: const TextStyle(
                       color: Color(0xFF00E676),
                       fontWeight: FontWeight.w900,
-                      fontSize: 15,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -1136,7 +1380,7 @@ class CinemaCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        _buildPlatformBadge(platform, 14),
+                        _buildPlatformBadge(platform, 13),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
@@ -1152,13 +1396,22 @@ class CinemaCard extends StatelessWidget {
                 ),
               ),
 
-              const Icon(Icons.favorite_border, color: Colors.white30, size: 18),
+              // Favorite toggle button
+              IconButton(
+                onPressed: onToggleFavorite,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  isFavorite ? Icons.favorite : Icons.favorite_border,
+                  color: isFavorite ? const Color(0xFF00E676) : Colors.white30,
+                  size: 20,
+                ),
+              ),
             ],
           ),
 
           const SizedBox(height: 12),
 
-          // ── Horizontal wrap of rounded Showtime Buttons (Pills) ─────────────
+          // ── Flowing wrap of rounded Showtime Buttons (Pills) ─────────────
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1186,38 +1439,21 @@ class CinemaCard extends StatelessWidget {
     final isAvailable = avail > 0 || (show['status'] == 'available');
 
     final color = isAvailable ? const Color(0xFF00E676) : Colors.white38;
-    final borderColor = isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.5) : const Color(0xFF282C35);
+    final borderColor = isAvailable ? const Color(0xFF00E676).withValues(alpha: 0.45) : const Color(0xFF262A34);
 
     return InkWell(
       onTap: () {
-        // Tapping opens booking URL or feedback
+        HapticFeedback.lightImpact();
         final bookingUrl = show['booking_url'] as String? ?? '';
         Clipboard.setData(ClipboardData(text: bookingUrl));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF14161A),
-            content: Row(
-              children: [
-                const Icon(Icons.check_circle, color: Color(0xFF00E676), size: 16),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Booking link copied: $showtime ($lang)',
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-                ),
-              ],
-            ),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+        _showBookingModal(context, show);
       },
       borderRadius: BorderRadius.circular(10),
       child: Container(
-        width: 105,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        constraints: const BoxConstraints(minWidth: 96),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: const Color(0xFF17191F),
+          color: const Color(0xFF161922),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: borderColor, width: 1),
         ),
@@ -1243,8 +1479,12 @@ class CinemaCard extends StatelessWidget {
             if (avail > 0) ...[
               const SizedBox(height: 2),
               Text(
-                '$avail left',
-                style: const TextStyle(fontSize: 9, color: Color(0xFF00E676), fontWeight: FontWeight.bold),
+                avail <= 30 ? '$avail left' : 'Available',
+                style: TextStyle(
+                  fontSize: 9,
+                  color: avail <= 30 ? const Color(0xFFFFB300) : const Color(0xFF00E676),
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ],
@@ -1252,9 +1492,88 @@ class CinemaCard extends StatelessWidget {
       ),
     );
   }
-}
 
-// ── Official Platform Logo Badge Helper ─────────────────────────────────────
+  void _showBookingModal(BuildContext context, Map<String, dynamic> show) {
+    final showtime = show['showtime'] as String? ?? '';
+    final lang = show['language'] as String? ?? '';
+    final fmt = show['format'] as String? ?? '';
+    final plat = show['platform'] as String? ?? '';
+    final bookingUrl = show['booking_url'] as String? ?? '';
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF12141A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      cinemaName,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                  _buildPlatformBadge(plat, 14),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Showtime: $showtime ($lang • $fmt)',
+                style: const TextStyle(fontSize: 14, color: Color(0xFF00E676), fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Direct booking link copied to clipboard.',
+                style: TextStyle(fontSize: 12, color: Colors.white60),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF00E676),
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: bookingUrl));
+                    Navigator.pop(ctx);
+                  },
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: Text(
+                    'Book on ${plat.toUpperCase()}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
 
 Widget _buildPlatformBadge(String platform, double size) {
   final isDistrict = platform.toLowerCase().contains('district');
@@ -1300,9 +1619,9 @@ class AdminDashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF090A0C),
+      backgroundColor: const Color(0xFF08090C),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF131519),
+        backgroundColor: const Color(0xFF12141A),
         title: Text(
           AppStrings.get('admin_panel', langCode),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
@@ -1359,35 +1678,42 @@ class AdminDashboardScreen extends StatelessWidget {
               ],
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
 
-            // Registered Users List
-            Text(
-              AppStrings.get('registered_users', langCode),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
+            // Registered Users Section
+            const Text(
+              'Registered User Database',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 4),
+            const Text(
+              'Real-time profiles synchronized across devices',
+              style: TextStyle(fontSize: 12, color: Colors.white54),
+            ),
+            const SizedBox(height: 12),
 
             StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('users')
-                  .orderBy('registered_at', descending: true)
-                  .snapshots(),
+              stream: FirebaseFirestore.instance.collection('users').snapshots(),
               builder: (context, snapshot) {
                 if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator(color: Color(0xFF00E676)));
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: CircularProgressIndicator(color: Color(0xFF00E676)),
+                    ),
+                  );
                 }
 
                 final users = snapshot.data!.docs;
                 if (users.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(
-                      child: Text('No users registered yet', style: TextStyle(color: Colors.white38)),
+                  return Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF12141A),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Center(
+                      child: Text('No registered users yet', style: TextStyle(color: Colors.white38)),
                     ),
                   );
                 }
@@ -1398,36 +1724,30 @@ class AdminDashboardScreen extends StatelessWidget {
                   itemCount: users.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
-                    final u = users[index].data() as Map<String, dynamic>;
-                    final name = u['name'] as String? ?? '—';
-                    final phone = u['phone'] as String? ?? users[index].id;
-                    final role = u['role'] as String? ?? 'user';
-                    final date = u['registered_at'] as String? ?? '—';
-                    final formattedDate = date.length > 10 ? date.substring(0, 10) : date;
+                    final data = users[index].data() as Map<String, dynamic>;
+                    final name = data['name'] as String? ?? '—';
+                    final phone = data['phone'] as String? ?? '—';
+                    final role = data['role'] as String? ?? 'user';
+                    final isAdminUser = role == 'admin' || phone == AuthService.adminPhone;
 
                     return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF131519),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF22262E)),
+                        color: const Color(0xFF14171E),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isAdminUser ? const Color(0xFF00E676).withValues(alpha: 0.4) : const Color(0xFF222631),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: role == 'admin'
-                                  ? const Color(0xFF00E676).withValues(alpha: 0.2)
-                                  : const Color(0xFF20232B),
-                            ),
-                            child: Icon(
-                              role == 'admin' ? Icons.security : Icons.person,
-                              color: role == 'admin' ? const Color(0xFF00E676) : Colors.white60,
-                              size: 18,
-                            ),
+                          CircleAvatar(
+                            backgroundColor: isAdminUser
+                                ? const Color(0xFF00E676).withValues(alpha: 0.2)
+                                : const Color(0xFF222631),
+                            foregroundColor: isAdminUser ? const Color(0xFF00E676) : Colors.white70,
+                            radius: 18,
+                            child: Icon(isAdminUser ? Icons.shield : Icons.person, size: 18),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -1438,43 +1758,52 @@ class AdminDashboardScreen extends StatelessWidget {
                                   children: [
                                     Text(
                                       name,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
                                     ),
-                                    if (role == 'admin') ...[
+                                    if (isAdminUser) ...[
                                       const SizedBox(width: 6),
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFF00E676),
-                                          borderRadius: BorderRadius.circular(3),
+                                          borderRadius: BorderRadius.circular(4),
                                         ),
-                                        child: const Text('ADMIN',
-                                            style: TextStyle(
-                                                fontSize: 8, fontWeight: FontWeight.w900, color: Colors.black)),
+                                        child: const Text(
+                                          'ADMIN',
+                                          style: TextStyle(
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w900,
+                                            color: Colors.black,
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ],
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Phone: $phone • Registered: $formattedDate',
-                                  style: const TextStyle(fontSize: 11, color: Colors.white54),
+                                  '+91 $phone',
+                                  style: const TextStyle(fontSize: 12, color: Colors.white54),
                                 ),
                               ],
                             ),
                           ),
 
-                          // Delete action for non-admin users
-                          if (role != 'admin')
+                          // Delete user button (disabled for primary admin)
+                          if (!isAdminUser)
                             IconButton(
                               icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
                               onPressed: () async {
                                 final confirm = await showDialog<bool>(
                                   context: context,
                                   builder: (ctx) => AlertDialog(
-                                    backgroundColor: const Color(0xFF15171C),
-                                    title: const Text('Confirm Deletion', style: TextStyle(color: Colors.white)),
-                                    content: Text('Delete user $name ($phone)?',
+                                    backgroundColor: const Color(0xFF14171E),
+                                    title: const Text('Delete User', style: TextStyle(color: Colors.white)),
+                                    content: Text('Remove $name ($phone) from database?',
                                         style: const TextStyle(color: Colors.white70)),
                                     actions: [
                                       TextButton(
@@ -1509,30 +1838,25 @@ class AdminDashboardScreen extends StatelessWidget {
 
   Widget _buildStatCard(String title, String value, IconData icon) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF131519),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF22262E)),
+        color: const Color(0xFF12141A),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF222631)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(title, style: const TextStyle(fontSize: 11, color: Colors.white54, fontWeight: FontWeight.w600)),
-              Icon(icon, color: const Color(0xFF00E676), size: 16),
-            ],
-          ),
-          const SizedBox(height: 8),
+          Icon(icon, color: const Color(0xFF00E676), size: 22),
+          const SizedBox(height: 10),
           Text(
             value,
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-            ),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 11, color: Colors.white54),
           ),
         ],
       ),

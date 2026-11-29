@@ -3,6 +3,9 @@
 *.key.json
 *.keystore
 *.jks
+.env
+*.env
+app/.env
 
 # Flutter / Dart
 app/.dart_tool/

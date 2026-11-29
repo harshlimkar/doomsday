@@ -160,17 +160,33 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             try {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-                if (currentVol < (maxVol * 0.6).toInt()) {
-                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, (maxVol * 0.85).toInt().coerceAtLeast(1), 0)
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setOnAudioFocusChangeListener { focusChange ->
+                            try {
+                                if (mediaPlayer != null && mediaPlayer?.isPlaying != true) {
+                                    mediaPlayer?.start()
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        .build()
+                    audioManager.requestAudioFocus(focusRequest)
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to adjust volume", e)
+                Log.e(TAG, "Failed to adjust volume / focus", e)
             }
 
             // C. Vibrate continuously (repeat pattern)
             try {
-                val pattern = longArrayOf(0, 1000, 400, 1000, 400)
+                val pattern = longArrayOf(0, 800, 300, 800, 300)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
                     vm.defaultVibrator.vibrate(
@@ -190,31 +206,56 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to vibrate", e)
             }
 
-            // D. Play alarm sound looping continuously via MediaPlayer
+            // D. Play high-impact alarm sound looping continuously via MediaPlayer
             try {
                 if (mediaPlayer == null) {
-                    var alertUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    if (alertUri == null) {
-                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                    }
-                    if (alertUri == null) {
-                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val rawResId = context.resources.getIdentifier("doomsday_alarm", "raw", context.packageName)
+                    if (rawResId != 0) {
+                        try {
+                            mediaPlayer = MediaPlayer.create(context, rawResId).apply {
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ALARM)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                        .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
+                                        .build()
+                                )
+                                isLooping = true
+                                setVolume(1.0f, 1.0f)
+                                start()
+                            }
+                            Log.d(TAG, "MediaPlayer started bundled doomsday_alarm sound")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to play raw alarm, falling back to Ringtone", e)
+                            mediaPlayer = null
+                        }
                     }
 
-                    if (alertUri != null) {
-                        mediaPlayer = MediaPlayer().apply {
-                            setDataSource(context, alertUri)
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                            isLooping = true
-                            prepare()
-                            start()
+                    if (mediaPlayer == null) {
+                        var alertUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        if (alertUri == null) {
+                            alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                         }
-                        Log.d(TAG, "MediaPlayer started looping alarm")
+                        if (alertUri == null) {
+                            alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        }
+
+                        if (alertUri != null) {
+                            mediaPlayer = MediaPlayer().apply {
+                                setDataSource(context, alertUri)
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ALARM)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                        .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
+                                        .build()
+                                )
+                                isLooping = true
+                                prepare()
+                                start()
+                            }
+                            Log.d(TAG, "MediaPlayer started looping fallback alarm")
+                        }
                     }
                 } else if (mediaPlayer?.isPlaying != true) {
                     mediaPlayer?.start()
@@ -229,8 +270,13 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 if (nm.getNotificationChannel(CHANNEL_ID) != null) return
 
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val rawResId = context.resources.getIdentifier("doomsday_alarm", "raw", context.packageName)
+                val soundUri = if (rawResId != 0) {
+                    Uri.parse("android.resource://${context.packageName}/$rawResId")
+                } else {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                }
                 val audioAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)

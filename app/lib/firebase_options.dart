@@ -1,13 +1,12 @@
 // lib/firebase_options.dart
 // ─────────────────────────────────────────────────────────────────────────────
-// PLACEHOLDER – replace this file by running:
-//   flutterfire configure
-// in the app/ directory after creating your Firebase project.
-// See: https://firebase.google.com/docs/flutter/setup
+// Production Firebase configuration loaded dynamically from .env or environment.
+// Never hardcode API keys or credentials directly in source files.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'package:firebase_core/firebase_core.dart' show FirebaseOptions;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 class DefaultFirebaseOptions {
   static FirebaseOptions get currentPlatform {
@@ -21,14 +20,16 @@ class DefaultFirebaseOptions {
     }
   }
 
-  // ── Fill these values from your Firebase project ──────────────────────────
-  // Run `flutterfire configure` to auto-generate them.
-
-  static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyD72xy7sR0Xp_M9X023iloD21oNHWbsyKM',
-    appId: '1:113820854343:android:1ff26ab0c88b7226f8a962',
-    messagingSenderId: '113820854343',
-    projectId: 'avengers-doomsday-mcu',
-    storageBucket: 'avengers-doomsday-mcu.firebasestorage.app',
+  static FirebaseOptions get android => FirebaseOptions(
+    apiKey: dotenv.env['FIREBASE_API_KEY'] ??
+        const String.fromEnvironment('FIREBASE_API_KEY', defaultValue: ''),
+    appId: dotenv.env['FIREBASE_APP_ID'] ??
+        const String.fromEnvironment('FIREBASE_APP_ID', defaultValue: ''),
+    messagingSenderId: dotenv.env['FIREBASE_MESSAGING_SENDER_ID'] ??
+        const String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID', defaultValue: ''),
+    projectId: dotenv.env['FIREBASE_PROJECT_ID'] ??
+        const String.fromEnvironment('FIREBASE_PROJECT_ID', defaultValue: ''),
+    storageBucket: dotenv.env['FIREBASE_STORAGE_BUCKET'] ??
+        const String.fromEnvironment('FIREBASE_STORAGE_BUCKET', defaultValue: ''),
   );
 }
