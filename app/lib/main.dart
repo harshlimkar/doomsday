@@ -751,8 +751,8 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
   String _selectedPlatform = 'all';      // 'all' | 'district' | 'bookmyshow'
   Set<String> _favoriteCinemas = {};
 
-  // Alert mode: 'vibrate_only' (Default) | 'sound_vibrate' | 'sound_only'
-  String _alertMode = 'vibrate_only';
+  // Alert mode: 'sound_vibrate' (Default) | 'vibrate_only' | 'sound_only'
+  String _alertMode = 'sound_vibrate';
   bool _showOnboarding = false;
 
   // Tracks which cinema/showtime opened tickets when alarm fires
@@ -823,7 +823,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
   Future<void> _loadAlertMode() async {
     final prefs = await SharedPreferences.getInstance();
-    final mode = prefs.getString('alert_mode') ?? 'vibrate_only';
+    final mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
     if (mounted) setState(() => _alertMode = mode);
   }
 

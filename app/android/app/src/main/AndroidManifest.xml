@@ -58,6 +58,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Native FCM Service to trigger alarm immediately on receipt -->
+        <service
+            android:name=".DoomsdayFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Flutter embedding metadata -->
         <meta-data
             android:name="flutterEmbedding"

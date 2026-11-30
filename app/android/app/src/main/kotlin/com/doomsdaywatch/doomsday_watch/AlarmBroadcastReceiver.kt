@@ -161,7 +161,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
 
-            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
+            val alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
             val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
             val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
 
