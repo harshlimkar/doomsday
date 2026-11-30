@@ -83,6 +83,20 @@ def get_cli_token() -> str:
 
 def init_firebase() -> Optional[firestore.Client]:
     global _fb_app, _use_rest
+
+    # 1. Direct JSON string from environment variable (ideal for Render / Cloud hosting)
+    raw_sa_json = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON") or os.environ.get("SERVICE_ACCOUNT_JSON")
+    if raw_sa_json:
+        try:
+            log.info("Authenticating Firebase via FIREBASE_SERVICE_ACCOUNT_JSON environment variable.")
+            sa_dict = json.loads(raw_sa_json)
+            cred = credentials.Certificate(sa_dict)
+            _fb_app = firebase_admin.initialize_app(cred)
+            return firestore.Client(project=sa_dict.get("project_id", PROJECT_ID))
+        except Exception as e:
+            log.warning("FIREBASE_SERVICE_ACCOUNT_JSON auth failed: %s", e)
+
+    # 2. Local service account JSON file (or Render secret file)
     if os.path.exists(SERVICE_ACCOUNT_FILE):
         try:
             log.info("Authenticating Firebase via service account key file: %s", SERVICE_ACCOUNT_FILE)
@@ -92,7 +106,7 @@ def init_firebase() -> Optional[firestore.Client]:
         except Exception as e:
             log.warning("Service account auth failed: %s", e)
 
-    # If running in GCP Cloud VM / Cloud Run / Kubernetes
+    # 3. If running in GCP Cloud VM / Cloud Run / Kubernetes (IAM metadata)
     if os.environ.get("K_SERVICE") or os.environ.get("GAE_INSTANCE") or os.environ.get("GOOGLE_CLOUD_PROJECT"):
         try:
             log.info("Attempting Application Default Credentials (GCP VM metadata)...")
@@ -511,9 +525,64 @@ def update_monitor_status(
             pass
 
 
+# ── Health Check Server (Render & UptimeRobot keep-alive) ─────────────────────
+
+_last_poll_status = {
+    "status": "starting",
+    "district": "pending",
+    "ticketradar": "pending",
+    "total_seen": 0,
+    "last_checked": "",
+}
+
+async def handle_http_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        await asyncio.wait_for(reader.read(1024), timeout=5.0)
+        body = json.dumps({
+            "success": True,
+            "message": "Server is healthy",
+            "service": "doomsday-monitor",
+            "total_seen": len(_seen_cache),
+            "district": _last_poll_status.get("district", "pending"),
+            "ticketradar": _last_poll_status.get("ticketradar", "pending"),
+            "last_checked": _last_poll_status.get("last_checked", ""),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+        resp = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: application/json\r\n"
+            f"Content-Length: {len(body.encode('utf-8'))}\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+            f"{body}"
+        )
+        writer.write(resp.encode("utf-8"))
+        await writer.drain()
+    except Exception:
+        pass
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+async def start_health_server(port: int = 10000):
+    try:
+        server = await asyncio.start_server(handle_http_request, "0.0.0.0", port)
+        log.info("Health check server listening on 0.0.0.0:%d (Ready for UptimeRobot /health)", port)
+        return server
+    except Exception as e:
+        log.warning("Could not start health check HTTP server on port %d: %s", port, e)
+        return None
+
+
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 async def run() -> None:
+    port = int(os.environ.get("PORT", "10000"))
+    await start_health_server(port)
+
     db = init_firebase()
     load_initial_seen(db)
     log.info("Doomsday Watch monitor started on 30-second polling interval.")
@@ -547,6 +616,12 @@ async def run() -> None:
             bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"
 
             update_monitor_status(db, district_status, bms_status, tr_status, now_iso)
+
+            _last_poll_status["status"] = "healthy"
+            _last_poll_status["district"] = district_status
+            _last_poll_status["ticketradar"] = tr_status
+            _last_poll_status["last_checked"] = now_iso
+            _last_poll_status["total_seen"] = len(_seen_cache)
 
             elapsed = time.monotonic() - start
             sleep_for = max(0.0, POLL_INTERVAL_SECONDS - elapsed)

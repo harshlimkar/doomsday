@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: doomsday-monitor
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -u monitor.py
+    plan: free
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: FIREBASE_PROJECT_ID
+        value: avengers-doomsday-mcu

@@ -6,7 +6,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY monitor.py .
-# serviceAccountKey.json must be bind-mounted at runtime:
-#   docker run -v /path/to/key.json:/app/serviceAccountKey.json ...
+
+ENV PORT=10000
+EXPOSE 10000
 
 CMD ["python", "-u", "monitor.py"]
