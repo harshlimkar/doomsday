@@ -1,21 +1,33 @@
 #!/usr/bin/env bash
-# Runs once on a fresh Debian-based e2-micro VM (US region, free tier).
-# Run as: bash setup_vm.sh
+# One-click deployment script for Google Cloud Platform (Compute Engine VM or Cloud Shell)
 set -euo pipefail
 
-echo "==> Installing Docker"
+echo "==> 1. Installing Docker and Git"
 sudo apt-get update -y
-sudo apt-get install -y docker.io
-sudo systemctl enable --now docker
-sudo usermod -aG docker "$USER"
+sudo apt-get install -y docker.io git
+sudo systemctl enable --now docker || true
+sudo usermod -aG docker "$USER" || true
 
-echo "==> Pulling app files (copy manually or via scp)"
-# scp -r backend/ user@VM_IP:~/doomsday-watch/
+echo "==> 2. Cloning Latest Doomsday Watch Repository"
+rm -rf doomsday
+git clone https://github.com/harshlimkar/doomsday.git
+
+echo "==> 3. Building and Starting Container"
+cd doomsday/backend
+sudo docker build -t doomsday-monitor .
+sudo docker stop doomsday-monitor 2>/dev/null || true
+sudo docker rm doomsday-monitor 2>/dev/null || true
+
+sudo docker run -d \
+  --name doomsday-monitor \
+  --restart unless-stopped \
+  doomsday-monitor
 
 echo ""
-echo "==> Done. Log out and back in for docker group, then run:"
-echo "    cd ~/doomsday-watch"
-echo "    docker build -t doomsday-watch ."
-echo "    docker run -d --restart unless-stopped \\"
-echo "      -v \$(pwd)/serviceAccountKey.json:/app/serviceAccountKey.json \\"
-echo "      --name doomsday-watch doomsday-watch"
+echo "=================================================="
+echo "==> SUCCESS: Doomsday Monitor is LIVE 24/7 on GCP!"
+echo "=================================================="
+sudo docker ps
+echo ""
+echo "To view live polling logs, run:"
+echo "sudo docker logs -f doomsday-monitor"
