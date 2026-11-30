@@ -10,6 +10,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -30,18 +31,19 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID   = "doomsday_alarm_v5"
+        const val CHANNEL_ID   = "doomsday_alarm_v6"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
 
         private var mediaPlayer: MediaPlayer? = null
+        private var fallbackRingtone: Ringtone? = null
         private var wakeLock: PowerManager.WakeLock? = null
         private var isVibrating = false
 
         fun isPlaying(): Boolean {
             return try {
-                (mediaPlayer?.isPlaying == true) || isVibrating
+                (mediaPlayer?.isPlaying == true) || (fallbackRingtone?.isPlaying == true) || isVibrating
             } catch (e: Exception) {
                 false
             }
@@ -62,21 +64,27 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             showNotification(context, cinema, showtime, format)
 
             // 4. Schedule recurring triggers
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = alarmIntent(context, cinema, showtime, format)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                am.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis() + INTERVAL_MS,
-                    pi,
-                )
-            } else {
-                am.setRepeating(
-                    AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis() + INTERVAL_MS,
-                    INTERVAL_MS,
-                    pi,
-                )
+            try {
+                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                val pi = alarmIntent(context, cinema, showtime, format)
+                if (am != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am.setExactAndAllowWhileIdle(
+                            AlarmManager.RTC_WAKEUP,
+                            System.currentTimeMillis() + INTERVAL_MS,
+                            pi,
+                        )
+                    } else {
+                        am.setRepeating(
+                            AlarmManager.RTC_WAKEUP,
+                            System.currentTimeMillis() + INTERVAL_MS,
+                            INTERVAL_MS,
+                            pi,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not set exact alarm trigger: $e")
             }
         }
 
@@ -99,6 +107,14 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Error stopping mediaPlayer", e)
             }
             mediaPlayer = null
+
+            // 1b. Stop fallback Ringtone
+            try {
+                fallbackRingtone?.let {
+                    if (it.isPlaying) it.stop()
+                }
+            } catch (_: Exception) {}
+            fallbackRingtone = null
 
             // 2. Stop Vibrator
             isVibrating = false
@@ -127,16 +143,16 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 
             // 4. Cancel AlarmManager
             try {
-                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                am.cancel(alarmIntent(context))
+                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                am?.cancel(alarmIntent(context))
             } catch (e: Exception) {
                 Log.e(TAG, "Error cancelling alarm", e)
             }
 
             // 5. Cancel Notification
             try {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.cancel(NOTIF_ID)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NOTIF_ID)
             } catch (e: Exception) {
                 Log.e(TAG, "Error cancelling notification", e)
             }
@@ -161,7 +177,13 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
 
-            val alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
+            var alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
+            // Force migrate legacy vibrate_only to sound_vibrate so user always hears alarm
+            if (alertMode == "vibrate_only") {
+                alertMode = "sound_vibrate"
+                prefs.edit().putString("alert_mode", "sound_vibrate").apply()
+            }
+
             val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
             val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
 
@@ -189,27 +211,8 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
                     audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val focusRequest = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                            .setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .build()
-                            )
-                            .setOnAudioFocusChangeListener { focusChange ->
-                                try {
-                                    if (mediaPlayer != null && mediaPlayer?.isPlaying != true) {
-                                        mediaPlayer?.start()
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                            .build()
-                        audioManager.requestAudioFocus(focusRequest)
-                    }
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to adjust volume / focus", e)
+                    Log.w(TAG, "Could not set volume: $e")
                 }
             }
 
@@ -219,18 +222,18 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 try {
                     val pattern = longArrayOf(0, 800, 300, 800, 300)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-                        vm.defaultVibrator.vibrate(
+                        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                        vm?.defaultVibrator?.vibrate(
                             VibrationEffect.createWaveform(pattern, 0)
                         )
                     } else {
                         @Suppress("DEPRECATION")
-                        val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                        val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                            v?.vibrate(VibrationEffect.createWaveform(pattern, 0))
                         } else {
                             @Suppress("DEPRECATION")
-                            v.vibrate(pattern, 0)
+                            v?.vibrate(pattern, 0)
                         }
                     }
                 } catch (e: Exception) {
@@ -238,16 +241,10 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 }
             }
 
-            // D. Play main ringtone if audio enabled
-            if (!shouldPlayAudio) {
-                Log.d(TAG, "Alert mode is vibrate_only; skipping audio playback")
-                return
-            }
-
-            // Play main ringtone looping continuously via MediaPlayer (Strict Singleton)
-            try {
-                if (mediaPlayer?.isPlaying == true) {
-                    Log.d(TAG, "MediaPlayer is already playing, skipping duplicate play")
+            // D. Play main siren audio looping continuously
+            if (shouldPlayAudio) {
+                if (isPlaying()) {
+                    Log.d(TAG, "Audio is already playing, skipping duplicate play")
                     return
                 }
 
@@ -258,81 +255,99 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 } catch (_: Exception) {}
                 mediaPlayer = null
 
+                // Method 1: openRawResourceFd with AudioAttributes set BEFORE prepare()
                 try {
-                    mediaPlayer = MediaPlayer.create(context, R.raw.to_me_my_x_men).apply {
+                    val afd = context.resources.openRawResourceFd(R.raw.to_me_my_x_men)
+                    mediaPlayer = MediaPlayer().apply {
                         setAudioAttributes(
                             AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_ALARM)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
                                 .build()
                         )
+                        setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                        afd.close()
                         isLooping = true
                         setVolume(1.0f, 1.0f)
+                        prepare()
                         start()
                     }
-                    Log.d(TAG, "MediaPlayer successfully started ringtone: to_me_my_x_men")
+                    Log.d(TAG, "MediaPlayer successfully started to_me_my_x_men via openRawResourceFd")
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to play R.raw.to_me_my_x_men, falling back to Ringtone", e)
-                    mediaPlayer = null
-                }
-
-                if (mediaPlayer == null) {
-                    var alertUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    if (alertUri == null) {
-                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                    }
-                    if (alertUri == null) {
-                        alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                    }
-
-                    if (alertUri != null) {
-                        mediaPlayer = MediaPlayer().apply {
-                            setDataSource(context, alertUri)
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                    .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
-                                    .build()
-                            )
+                    Log.w(TAG, "openRawResourceFd failed, attempting simple MediaPlayer.create: $e")
+                    try {
+                        mediaPlayer = MediaPlayer.create(context, R.raw.to_me_my_x_men)?.apply {
                             isLooping = true
-                            prepare()
+                            setVolume(1.0f, 1.0f)
                             start()
                         }
-                        Log.d(TAG, "MediaPlayer started looping fallback alarm")
+                        if (mediaPlayer != null) {
+                            Log.d(TAG, "MediaPlayer successfully started via MediaPlayer.create")
+                        }
+                    } catch (e2: Exception) {
+                        Log.w(TAG, "MediaPlayer.create failed: $e2")
+                        mediaPlayer = null
                     }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to play MediaPlayer alarm", e)
+
+                // Method 2: Fallback to System Alarm Ringtone
+                if (mediaPlayer == null || mediaPlayer?.isPlaying != true) {
+                    try {
+                        val alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        if (alertUri != null) {
+                            val ringtone = RingtoneManager.getRingtone(context, alertUri)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                ringtone.isLooping = true
+                            }
+                            ringtone.audioAttributes = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                            ringtone.play()
+                            fallbackRingtone = ringtone
+                            Log.d(TAG, "RingtoneManager successfully started fallback alarm")
+                        }
+                    } catch (e3: Exception) {
+                        Log.e(TAG, "Ringtone fallback failed: $e3")
+                    }
+                }
             }
         }
 
         fun createChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                // Delete legacy channels that had overlapping audio attached
+                val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.to_me_my_x_men}")
+                val audioAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+
+                // Delete legacy channels that had silent configuration
                 try {
                     nm.deleteNotificationChannel("doomsday_alarm_v3")
                     nm.deleteNotificationChannel("doomsday_alarm_v4")
+                    nm.deleteNotificationChannel("doomsday_alarm_v5")
                 } catch (_: Exception) {}
 
-                if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-
-                val ch = NotificationChannel(
-                    CHANNEL_ID,
-                    "Doomsday Critical Alarm",
-                    NotificationManager.IMPORTANCE_HIGH,
-                ).apply {
-                    description = "Alerts when Avengers Doomsday tickets become available"
-                    enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
-                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
-                    setBypassDnd(true)
-                    // Keep channel sound null so only our controlled MediaPlayer plays audio (prevents double audio)
-                    setSound(null, null)
+                val existing = nm.getNotificationChannel(CHANNEL_ID)
+                if (existing == null) {
+                    val ch = NotificationChannel(
+                        CHANNEL_ID,
+                        "Doomsday Critical Alarm v6",
+                        NotificationManager.IMPORTANCE_HIGH,
+                    ).apply {
+                        description = "Alerts when Avengers Doomsday tickets become available"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                        setBypassDnd(true)
+                        setSound(soundUri, audioAttrs)
+                    }
+                    nm.createNotificationChannel(ch)
                 }
-                nm.createNotificationChannel(ch)
             }
         }
 
@@ -341,6 +356,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             val cinema = cinemaArg ?: prefs.getString("alert_cinema", null) ?: "Chennai Cinemas"
             val showtime = showtimeArg ?: prefs.getString("alert_showtime", null) ?: ""
             val format = formatArg ?: prefs.getString("alert_format", null) ?: ""
+            val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.to_me_my_x_men}")
 
             val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_STOP
@@ -373,7 +389,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(false)
                 .setOngoing(true)
-                .setSilent(true)
+                .setSound(soundUri)
                 .setContentIntent(openPi)
                 .setFullScreenIntent(openPi, true)
                 .addAction(android.R.drawable.ic_media_pause, "STOP ALARM", stopPi)
@@ -401,21 +417,27 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 showNotification(context, cinema, showtime, format)
 
                 // Reschedule for next tick if still active
-                val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val pi = alarmIntent(context, cinema, showtime, format)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        System.currentTimeMillis() + INTERVAL_MS,
-                        pi,
-                    )
-                } else {
-                    am.setRepeating(
-                        AlarmManager.RTC_WAKEUP,
-                        System.currentTimeMillis() + INTERVAL_MS,
-                        INTERVAL_MS,
-                        pi,
-                    )
+                try {
+                    val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    val pi = alarmIntent(context, cinema, showtime, format)
+                    if (am != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            am.setExactAndAllowWhileIdle(
+                                AlarmManager.RTC_WAKEUP,
+                                System.currentTimeMillis() + INTERVAL_MS,
+                                pi,
+                            )
+                        } else {
+                            am.setRepeating(
+                                AlarmManager.RTC_WAKEUP,
+                                System.currentTimeMillis() + INTERVAL_MS,
+                                INTERVAL_MS,
+                                pi,
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not reschedule alarm: $e")
                 }
             }
         }

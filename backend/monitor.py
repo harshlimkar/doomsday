@@ -41,7 +41,7 @@ DISTRICT_URL_TA = os.environ.get(
 DISTRICT_URLS = [DISTRICT_URL_EN, DISTRICT_URL_TA]
 DISTRICT_URL = DISTRICT_URLS[0]
 TICKETRADAR_URL = os.environ.get("TICKETRADAR_URL", "https://ticketradar.in/f/avengers-doomsday/chennai")
-POLL_INTERVAL_SECONDS = 30          # Only poll every 60 s
+POLL_INTERVAL_SECONDS = 30          # Only poll every 30 s
 TARGET_DATE = "2026-12-17"
 FIRESTORE_COLLECTION = "bookings"
 FCM_TOPIC = "doomsday_watch"        # App subscribes to this topic
@@ -130,7 +130,7 @@ def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: s
         android=messaging.AndroidConfig(
             priority="high",
             notification=messaging.AndroidNotification(
-                channel_id="doomsday_alarm_v5",
+                channel_id="doomsday_alarm_v6",
                 priority="max",
             ),
         ),

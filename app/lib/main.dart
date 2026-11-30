@@ -823,7 +823,11 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
   Future<void> _loadAlertMode() async {
     final prefs = await SharedPreferences.getInstance();
-    final mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
+    var mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
+    if (mode == 'vibrate_only') {
+      mode = 'sound_vibrate';
+      await prefs.setString('alert_mode', 'sound_vibrate');
+    }
     if (mounted) setState(() => _alertMode = mode);
   }
 

@@ -39,6 +39,10 @@ def send_test_alert(cinema="Casino Cinemas (Pure RGB Laser)", showtime="11:00 PM
             },
             "android": {
                 "priority": "HIGH",
+                "notification": {
+                    "channel_id": "doomsday_alarm_v6",
+                    "sound": "default",
+                },
             },
         }
     }
