@@ -12,7 +12,6 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.VibrationEffect
@@ -22,8 +21,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
- * Handles persistent repeating alarm, continuous loud audio via MediaPlayer,
- * wakes the screen if locked via PowerManager WakeLock, and creates full-screen intent.
+ * Handles persistent repeating alarm, customizable per-device alert mode:
+ * - "vibrate_only": Urgent continuous vibration only, zero audio
+ * - "sound_vibrate": Loud X-Men siren + continuous vibration
+ * - "sound_only": Loud X-Men siren at max volume without vibration
  */
 class AlarmBroadcastReceiver : BroadcastReceiver() {
 
@@ -31,7 +32,8 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID   = "doomsday_alarm_v6"
+        const val CHANNEL_ID_SOUND   = "doomsday_alarm_sound_v2"
+        const val CHANNEL_ID_VIBRATE = "doomsday_alarm_vibrate_v2"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
@@ -49,15 +51,15 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             }
         }
 
-        /** Schedule the repeating alarm and start audio immediately. */
+        /** Schedule the repeating alarm and trigger alert according to user's saved preference. */
         fun schedule(context: Context, cinema: String? = null, showtime: String? = null, format: String? = null) {
             Log.d(TAG, "schedule() called for $cinema")
             cancel(context)
 
-            // 1. Create notification channel
-            createChannel(context)
+            // 1. Create channels
+            createChannels(context)
 
-            // 2. Play continuous audio, wake screen & vibrate
+            // 2. Play alert (vibrate only, sound+vibrate, or sound only based on preference)
             playAlarm(context)
 
             // 3. Show lock screen notification with cinema details & STOP action
@@ -88,7 +90,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             }
         }
 
-        /** Cancel all pending alarms, silence media player and dismiss notification. */
+        /** Cancel all pending alarms, silence media player/ringtone, stop vibration and dismiss notification. */
         fun cancel(context: Context) {
             Log.d(TAG, "cancel() called")
             try {
@@ -177,15 +179,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
 
-            var alertMode = prefs.getString("alert_mode", "sound_vibrate") ?: "sound_vibrate"
-            // Force migrate legacy vibrate_only to sound_vibrate so user always hears alarm
-            if (alertMode == "vibrate_only") {
-                alertMode = "sound_vibrate"
-                prefs.edit().putString("alert_mode", "sound_vibrate").apply()
-            }
-
+            // Strictly read user's saved customized preference!
+            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
             val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
             val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
+
+            Log.d(TAG, "playAlarm triggered. Alert mode: $alertMode (shouldVibrate=$shouldVibrate, shouldPlayAudio=$shouldPlayAudio)")
 
             // A. Acquire wake lock to wake screen if phone is locked
             try {
@@ -205,7 +204,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to acquire WakeLock", e)
             }
 
-            // B. Ensure alarm audio stream has audible volume (if audio enabled)
+            // B. Ensure alarm audio stream has audible volume (ONLY if audio enabled)
             if (shouldPlayAudio) {
                 try {
                     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -216,7 +215,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 }
             }
 
-            // C. Vibrate continuously if enabled
+            // C. Vibrate continuously (ONLY if vibration enabled for this mode)
             if (shouldVibrate) {
                 isVibrating = true
                 try {
@@ -241,9 +240,9 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 }
             }
 
-            // D. Play main siren audio looping continuously
+            // D. Audio Siren Playback (ONLY if user chose sound_vibrate or sound_only)
             if (shouldPlayAudio) {
-                if (isPlaying()) {
+                if (isPlaying() && (mediaPlayer?.isPlaying == true || fallbackRingtone?.isPlaying == true)) {
                     Log.d(TAG, "Audio is already playing, skipping duplicate play")
                     return
                 }
@@ -313,40 +312,47 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                         Log.e(TAG, "Ringtone fallback failed: $e3")
                     }
                 }
+            } else {
+                Log.d(TAG, "User selected vibrate_only mode — completely skipping audio playback.")
             }
         }
 
-        fun createChannel(context: Context) {
+        fun createChannels(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.to_me_my_x_men}")
-                val audioAttrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
 
-                // Delete legacy channels that had silent configuration
-                try {
-                    nm.deleteNotificationChannel("doomsday_alarm_v3")
-                    nm.deleteNotificationChannel("doomsday_alarm_v4")
-                    nm.deleteNotificationChannel("doomsday_alarm_v5")
-                } catch (_: Exception) {}
-
-                val existing = nm.getNotificationChannel(CHANNEL_ID)
-                if (existing == null) {
-                    val ch = NotificationChannel(
-                        CHANNEL_ID,
-                        "Doomsday Critical Alarm v6",
+                // Sound Channel: audio handled by controlled MediaPlayer
+                if (nm.getNotificationChannel(CHANNEL_ID_SOUND) == null) {
+                    val chSound = NotificationChannel(
+                        CHANNEL_ID_SOUND,
+                        "Doomsday Alarm (Sound + Vibrate)",
                         NotificationManager.IMPORTANCE_HIGH,
                     ).apply {
-                        description = "Alerts when Avengers Doomsday tickets become available"
+                        description = "Alerts with loud X-Men siren sound and vibration"
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                         setBypassDnd(true)
-                        setSound(soundUri, audioAttrs)
+                        setSound(null, null)
                     }
-                    nm.createNotificationChannel(ch)
+                    nm.createNotificationChannel(chSound)
+                }
+
+                // Vibrate-Only Channel: Guaranteed silent audio
+                if (nm.getNotificationChannel(CHANNEL_ID_VIBRATE) == null) {
+                    val chVibrate = NotificationChannel(
+                        CHANNEL_ID_VIBRATE,
+                        "Doomsday Alarm (Vibrate Only)",
+                        NotificationManager.IMPORTANCE_HIGH,
+                    ).apply {
+                        description = "Discreet alerts with vibration only, zero sound"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                        setBypassDnd(true)
+                        setSound(null, null)
+                    }
+                    nm.createNotificationChannel(chVibrate)
                 }
             }
         }
@@ -356,7 +362,10 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             val cinema = cinemaArg ?: prefs.getString("alert_cinema", null) ?: "Chennai Cinemas"
             val showtime = showtimeArg ?: prefs.getString("alert_showtime", null) ?: ""
             val format = formatArg ?: prefs.getString("alert_format", null) ?: ""
-            val soundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.to_me_my_x_men}")
+            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
+
+            val channelId = if (alertMode == "vibrate_only") CHANNEL_ID_VIBRATE else CHANNEL_ID_SOUND
+            val stopActionText = if (alertMode == "vibrate_only") "STOP VIBRATION" else "STOP ALARM"
 
             val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_STOP
@@ -377,10 +386,10 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val titleText = "🚨 TICKETS OPEN: $cinema"
-            val contentText = if (showtime.isNotEmpty()) "Showtime: $showtime ($format) — Tap to book now!" else "Tickets detected! Tap to open, STOP to silence."
+            val titleText = "🚨 NEW TICKET OPEN: $cinema"
+            val contentText = if (showtime.isNotEmpty()) "Showtime: $showtime ($format) — Just opened! Tap to book now!" else "New tickets detected! Tap to open, STOP to silence."
 
-            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            val notif = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(titleText)
                 .setContentText(contentText)
@@ -389,10 +398,9 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(false)
                 .setOngoing(true)
-                .setSound(soundUri)
                 .setContentIntent(openPi)
                 .setFullScreenIntent(openPi, true)
-                .addAction(android.R.drawable.ic_media_pause, "STOP ALARM", stopPi)
+                .addAction(android.R.drawable.ic_media_pause, stopActionText, stopPi)
                 .build()
 
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -412,7 +420,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 val cinema = intent.getStringExtra("cinema")
                 val showtime = intent.getStringExtra("showtime")
                 val format = intent.getStringExtra("format")
-                createChannel(context)
+                createChannels(context)
                 playAlarm(context)
                 showNotification(context, cinema, showtime, format)
 

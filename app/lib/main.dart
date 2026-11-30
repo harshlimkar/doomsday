@@ -823,11 +823,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
   Future<void> _loadAlertMode() async {
     final prefs = await SharedPreferences.getInstance();
-    var mode = prefs.getString('alert_mode') ?? 'sound_vibrate';
-    if (mode == 'vibrate_only') {
-      mode = 'sound_vibrate';
-      await prefs.setString('alert_mode', 'sound_vibrate');
-    }
+    final mode = prefs.getString('alert_mode') ?? 'vibrate_only';
     if (mounted) setState(() => _alertMode = mode);
   }
 
@@ -1868,6 +1864,14 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                         return mA.compareTo(mB);
                       });
 
+                      // Sort all raw shows by detected_at descending for Recently Opened Section
+                      final recentlyOpenedShows = List<Map<String, dynamic>>.from(rawShows);
+                      recentlyOpenedShows.sort((a, b) {
+                        final dtA = a['detected_at'] as String? ?? '';
+                        final dtB = b['detected_at'] as String? ?? '';
+                        return dtB.compareTo(dtA);
+                      });
+
                       // Sort cinema groups: favorite cinemas first, then alphabetical
                       final cinemaNames = cinemaGroups.keys.toList();
                       cinemaNames.sort((a, b) {
@@ -1878,18 +1882,26 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                         return a.compareTo(b);
                       });
 
+                      final hasRecent = recentlyOpenedShows.isNotEmpty;
+                      final headerOffset = hasRecent ? 2 : 1;
+                      final lastIndex = headerOffset + (cinemaNames.isEmpty ? 1 : cinemaNames.length);
+
                       return ListView.builder(
                         physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(16, 6, 16, 80),
-                        itemCount: 2 + (cinemaNames.isEmpty ? 1 : cinemaNames.length),
+                        itemCount: lastIndex + 1,
                         itemBuilder: (context, index) {
-                          // Item 0: FDFS Top Highlight Card
-                          if (index == 0) {
+                          // Item 0: Recently Opened With Exact Detection Time
+                          if (hasRecent && index == 0) {
+                            return _buildRecentlyOpenedSection(recentlyOpenedShows, lang);
+                          }
+
+                          // Item 1: FDFS Top Highlight Card
+                          if (index == (hasRecent ? 1 : 0)) {
                             return _buildFDFSHeader(fdfsShows, lang);
                           }
 
                           // Last Item: Built by Harsh Limkar Footer
-                          final lastIndex = 1 + (cinemaNames.isEmpty ? 1 : cinemaNames.length);
                           if (index == lastIndex) {
                             return Padding(
                               padding: const EdgeInsets.only(top: 24, bottom: 40),
@@ -1938,7 +1950,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                             );
                           }
 
-                          final cinemaName = cinemaNames[index - 1];
+                          final cinemaName = cinemaNames[index - headerOffset];
                           final shows = cinemaGroups[cinemaName]!;
                           return CinemaCard(
                             cinemaName: cinemaName,
@@ -2070,6 +2082,256 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  String formatDetectedTime(String? iso) {
+    if (iso == null || iso.isEmpty) return 'Just now';
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final now = DateTime.now();
+      final diff = now.difference(dt);
+
+      final hour = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+      final minute = dt.minute.toString().padLeft(2, '0');
+      final period = dt.hour >= 12 ? 'PM' : 'AM';
+      final timeStr = '$hour:$minute $period';
+
+      if (diff.inMinutes < 2) {
+        return 'Just now ($timeStr)';
+      } else if (diff.inMinutes < 60) {
+        return '${diff.inMinutes}m ago ($timeStr)';
+      } else if (diff.inHours < 24 && dt.day == now.day) {
+        return 'Today $timeStr';
+      } else {
+        return timeStr;
+      }
+    } catch (_) {
+      return 'Recently';
+    }
+  }
+
+  Widget _buildRecentlyOpenedSection(List<Map<String, dynamic>> recentShows, String lang) {
+    if (recentShows.isEmpty) return const SizedBox.shrink();
+
+    return GlassContainer(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(14),
+      borderRadius: 18,
+      blur: 16,
+      opacity: 0.45,
+      tintColor: const Color(0xFF140808),
+      borderColor: Colors.redAccent.withValues(alpha: 0.45),
+      borderWidth: 1.2,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.fiber_new_rounded, color: Colors.redAccent, size: 16),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  lang == 'ta' ? 'சமீபத்தில் திறக்கப்பட்டவை' : 'RECENTLY OPENED TICKETS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.redAccent,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(Icons.radar_rounded, size: 10, color: Colors.white),
+                    SizedBox(width: 4),
+                    Text(
+                      'NEW DROPS',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            lang == 'ta'
+                ? 'ரேடார் மூலம் கண்டறியப்பட்ட புதிய திரையரங்குகள் மற்றும் நேரங்கள்'
+                : 'Latest theatres and showtimes detected by Doomsday Radar',
+            style: const TextStyle(fontSize: 11, color: Colors.white60),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: recentShows.take(8).map((s) {
+                final time = s['showtime'] as String? ?? '—';
+                final cinema = s['cinema'] as String? ?? '';
+                final shortCinema = cinema.split(',').first;
+                final langName = s['language'] as String? ?? '';
+                final fmt = s['format'] as String? ?? '';
+                final plat = s['platform'] as String? ?? '';
+                final detectedAt = s['detected_at'] as String? ?? '';
+                final timeBadge = formatDetectedTime(detectedAt);
+
+                return InkWell(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    showBookingDetailModal(context, s, cinema);
+                  },
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    width: 184,
+                    margin: const EdgeInsets.only(right: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35), width: 1.1),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.redAccent.withValues(alpha: 0.15),
+                          blurRadius: 8,
+                        )
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Opened Time Badge
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00E676).withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4), width: 0.8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.access_time_filled_rounded, size: 10, color: Color(0xFF00E676)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  timeBadge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF00E676),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Showtime & Platform Pill
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              time,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: plat == 'district' ? const Color(0xFF3B82F6) : const Color(0xFFEF4444),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                plat == 'district' ? 'DISTRICT' : 'BMS',
+                                style: const TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+
+                        // Cinema Name
+                        Text(
+                          shortCinema,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+
+                        // Format & Language
+                        Text(
+                          '$langName • $fmt',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.white60,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Action button
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00E676).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: const Color(0xFF00E676).withValues(alpha: 0.4)),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'BOOK NOW ↗',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF00E676),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
       ),
     );
   }
