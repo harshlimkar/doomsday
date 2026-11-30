@@ -30,6 +30,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # ── Config ────────────────────────────────────────────────────────────────────
+PROJECT_ID = os.environ.get("FIREBASE_PROJECT_ID", "avengers-doomsday-mcu")
 DISTRICT_URL_EN = os.environ.get(
     "DISTRICT_URL_EN",
     "https://www.district.in/movies/avengers-doomsday-movie-tickets-in-chennai-MV176735?frmtid=Mm5dpqTqJz&fromdate=2026-12-17",
@@ -47,29 +48,62 @@ FIRESTORE_COLLECTION = "bookings"
 FCM_TOPIC = "doomsday_watch"        # App subscribes to this topic
 
 # ── Firebase init ─────────────────────────────────────────────────────────────
-# Supports both:
-# 1. Attached Google Cloud VM Service Account (IAM metadata server - preferred, zero key file)
-# 2. Local service account JSON via GOOGLE_APPLICATION_CREDENTIALS / serviceAccountKey.json
+# Supports 3 environments seamlessly:
+# 1. Local CLI OAuth (Windows / Mac development with Firebase CLI login)
+# 2. Local service account JSON (via GOOGLE_APPLICATION_CREDENTIALS / serviceAccountKey.json)
+# 3. Google Cloud VM Service Account (IAM metadata server / Docker in Cloud)
 SERVICE_ACCOUNT_FILE = os.environ.get(
     "GOOGLE_APPLICATION_CREDENTIALS",
     "serviceAccountKey.json",
 )
 
 _fb_app: Optional[firebase_admin.App] = None
+_use_rest: bool = False
 
+def get_cli_token() -> str:
+    env_token = os.environ.get("FIREBASE_ACCESS_TOKEN") or os.environ.get("FIREBASE_TOKEN")
+    if env_token:
+        return env_token.strip()
+    cfg_paths = [
+        os.path.expanduser("~/.config/configstore/firebase-tools.json"),
+        os.path.join(os.environ.get("APPDATA", ""), "configstore", "firebase-tools.json"),
+        "C:/Users/harsh/.config/configstore/firebase-tools.json",
+    ]
+    for path in cfg_paths:
+        if path and os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                tok = cfg.get("tokens", {}).get("access_token")
+                if tok:
+                    return tok
+            except Exception:
+                pass
+    return ""
 
-def init_firebase() -> firestore.Client:
-    global _fb_app
-    if not _fb_app:
-        if os.path.exists(SERVICE_ACCOUNT_FILE):
+def init_firebase() -> Optional[firestore.Client]:
+    global _fb_app, _use_rest
+    if os.path.exists(SERVICE_ACCOUNT_FILE):
+        try:
             log.info("Authenticating Firebase via service account key file: %s", SERVICE_ACCOUNT_FILE)
             cred = credentials.Certificate(SERVICE_ACCOUNT_FILE)
             _fb_app = firebase_admin.initialize_app(cred)
-        else:
-            log.info("No service account key found; authenticating via Application Default Credentials (GCP VM metadata).")
-            # Uses attached GCP VM service account via Application Default Credentials
+            return firestore.Client(project=PROJECT_ID)
+        except Exception as e:
+            log.warning("Service account auth failed: %s", e)
+
+    # If running in GCP Cloud VM / Cloud Run / Kubernetes
+    if os.environ.get("K_SERVICE") or os.environ.get("GAE_INSTANCE") or os.environ.get("GOOGLE_CLOUD_PROJECT"):
+        try:
+            log.info("Attempting Application Default Credentials (GCP VM metadata)...")
             _fb_app = firebase_admin.initialize_app()
-    return firestore.Client()
+            return firestore.Client(project=PROJECT_ID)
+        except Exception:
+            pass
+
+    log.info("Running on local environment; using Firebase CLI OAuth token via REST engine.")
+    _use_rest = True
+    return None
 
 
 # ── Deterministic document ID ─────────────────────────────────────────────────
@@ -84,29 +118,90 @@ def make_doc_id(platform: str, cinema: str, date: str, showtime: str,
 
 _seen_cache: set[str] = set()
 
-def load_initial_seen(db: firestore.Client) -> None:
-    global _seen_cache
-    try:
-        docs = db.collection(FIRESTORE_COLLECTION).stream()
-        for d in docs:
-            _seen_cache.add(d.id)
-        log.info("Initialized seen cache with %d existing bookings from Firestore.", len(_seen_cache))
-    except Exception as e:
-        log.warning("Could not pre-load seen cache: %s", e)
+def load_initial_seen(db: Optional[firestore.Client]) -> None:
+    global _seen_cache, _use_rest
+    if not _use_rest and db is not None:
+        try:
+            docs = db.collection(FIRESTORE_COLLECTION).stream()
+            for d in docs:
+                _seen_cache.add(d.id)
+            log.info("Initialized seen cache with %d existing bookings from Firestore.", len(_seen_cache))
+            return
+        except Exception as e:
+            log.warning("Firestore native client failed (%s); falling back to Firebase CLI REST engine.", e)
+            _use_rest = True
 
-def is_known(db: firestore.Client, doc_id: str) -> bool:
+    # Fallback to REST
+    token = get_cli_token()
+    if token:
+        try:
+            url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/{FIRESTORE_COLLECTION}?pageSize=300"
+            headers = {"Authorization": f"Bearer {token}"}
+            with httpx.Client(timeout=15.0) as client:
+                res = client.get(url, headers=headers)
+                if res.status_code == 200:
+                    docs = res.json().get("documents", [])
+                    for d in docs:
+                        doc_id = d.get("name", "").split("/")[-1]
+                        if doc_id:
+                            _seen_cache.add(doc_id)
+                    log.info("Initialized seen cache with %d existing bookings via REST.", len(_seen_cache))
+                    return
+        except Exception as e:
+            log.warning("Could not pre-load seen cache via REST: %s", e)
+
+def is_known(db: Optional[firestore.Client], doc_id: str) -> bool:
     if doc_id in _seen_cache:
         return True
-    doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
-    if doc.exists:
-        _seen_cache.add(doc_id)
-        return True
-    return False
+    if _use_rest or db is None:
+        token = get_cli_token()
+        if token:
+            try:
+                url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/{FIRESTORE_COLLECTION}/{doc_id}"
+                headers = {"Authorization": f"Bearer {token}"}
+                with httpx.Client(timeout=10.0) as client:
+                    res = client.get(url, headers=headers)
+                    if res.status_code == 200:
+                        _seen_cache.add(doc_id)
+                        return True
+            except Exception:
+                pass
+        return False
+    else:
+        doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
+        if doc.exists:
+            _seen_cache.add(doc_id)
+            return True
+        return False
 
 
-def save_booking(db: firestore.Client, booking: dict) -> None:
+def save_booking(db: Optional[firestore.Client], booking: dict) -> None:
     doc_id = booking["doc_id"]
-    db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
+    if _use_rest or db is None:
+        token = get_cli_token()
+        if token:
+            try:
+                url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/{FIRESTORE_COLLECTION}/{doc_id}"
+                headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+                fields = {
+                    "doc_id": {"stringValue": doc_id},
+                    "platform": {"stringValue": booking.get("platform", "")},
+                    "cinema": {"stringValue": booking.get("cinema", "")},
+                    "date": {"stringValue": booking.get("date", "")},
+                    "showtime": {"stringValue": booking.get("showtime", "")},
+                    "language": {"stringValue": booking.get("language", "")},
+                    "format": {"stringValue": booking.get("format", "")},
+                    "status": {"stringValue": booking.get("status", "available")},
+                    "available_seats": {"integerValue": str(booking.get("available_seats", 0))},
+                    "booking_url": {"stringValue": booking.get("booking_url", "")},
+                    "detected_at": {"stringValue": booking.get("detected_at", "")},
+                }
+                with httpx.Client(timeout=15.0) as client:
+                    client.patch(url, json={"fields": fields}, headers=headers)
+            except Exception as e:
+                log.error("Failed to save booking via REST: %s", e)
+    else:
+        db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
     _seen_cache.add(doc_id)
     log.info("Saved new booking: %s", doc_id)
 
@@ -114,24 +209,58 @@ def save_booking(db: firestore.Client, booking: dict) -> None:
 # ── FCM notification ──────────────────────────────────────────────────────────
 
 def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: str = "") -> None:
-    # Use data-only payload with priority='high' so Android OS delivers directly
-    # to DoomsdayFirebaseMessagingService.onMessageReceived (even when phone is locked/app killed)
-    # and prevents Android OS from suppressing the loud siren alarm.
-    message = messaging.Message(
-        data={
-            "cinema": cinema,
-            "showtime": showtime,
-            "language": language,
-            "format": fmt,
-            "booking_url": booking_url,
-        },
-        android=messaging.AndroidConfig(
-            priority="high",
-        ),
-        topic=FCM_TOPIC,
-    )
-    response = messaging.send(message)
-    log.info("FCM sent: %s", response)
+    if _use_rest or _fb_app is None:
+        token = get_cli_token()
+        if not token:
+            log.warning("No FCM token available for REST dispatch.")
+            return
+        url = f"https://fcm.googleapis.com/v1/projects/{PROJECT_ID}/messages:send"
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "message": {
+                "topic": FCM_TOPIC,
+                "data": {
+                    "cinema": cinema,
+                    "showtime": showtime,
+                    "language": language,
+                    "format": fmt,
+                    "booking_url": booking_url or "https://doomsday-watch.web.app",
+                },
+                "android": {
+                    "priority": "HIGH",
+                },
+            }
+        }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                res = client.post(url, json=payload, headers=headers)
+                if res.status_code == 200:
+                    log.info("FCM sent via REST: %s", res.json().get("name"))
+                else:
+                    log.warning("FCM REST error: %d %s", res.status_code, res.text)
+        except Exception as e:
+            log.error("FCM REST exception: %s", e)
+    else:
+        # Use data-only payload with priority='high' so Android OS delivers directly
+        # to DoomsdayFirebaseMessagingService.onMessageReceived (even when phone is locked/app killed)
+        message = messaging.Message(
+            data={
+                "cinema": cinema,
+                "showtime": showtime,
+                "language": language,
+                "format": fmt,
+                "booking_url": booking_url,
+            },
+            android=messaging.AndroidConfig(
+                priority="high",
+            ),
+            topic=FCM_TOPIC,
+        )
+        response = messaging.send(message)
+        log.info("FCM sent: %s", response)
 
 
 # ── District scraper ──────────────────────────────────────────────────────────
@@ -344,19 +473,42 @@ async def check_ticketradar(client: httpx.AsyncClient) -> tuple[str, list[dict]]
 # ── Status file (read by Flutter via Firestore) ───────────────────────────────
 
 def update_monitor_status(
-    db: firestore.Client,
+    db: Optional[firestore.Client],
     district_status: str,
     bms_status: str,
     ticketradar_status: str,
     last_checked: str,
 ) -> None:
-    db.collection("monitor_status").document("current").set({
-        "district": district_status,
-        "bookmyshow": bms_status,
-        "ticketradar": ticketradar_status,
-        "last_checked": last_checked,
-        "running": True,
-    })
+    if _use_rest or db is None:
+        token = get_cli_token()
+        if token:
+            url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/monitor_status/current"
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            body = {
+                "fields": {
+                    "district": {"stringValue": district_status},
+                    "bookmyshow": {"stringValue": bms_status},
+                    "ticketradar": {"stringValue": ticketradar_status},
+                    "last_checked": {"stringValue": last_checked},
+                    "running": {"booleanValue": True},
+                }
+            }
+            try:
+                with httpx.Client(timeout=10.0) as client:
+                    client.patch(url, json=body, headers=headers)
+            except Exception:
+                pass
+    else:
+        try:
+            db.collection("monitor_status").document("current").set({
+                "district": district_status,
+                "bookmyshow": bms_status,
+                "ticketradar": ticketradar_status,
+                "last_checked": last_checked,
+                "running": True,
+            })
+        except Exception:
+            pass
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
