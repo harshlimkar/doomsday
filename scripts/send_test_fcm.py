@@ -26,10 +26,6 @@ def send_test_alert(cinema="Casino Cinemas (Pure RGB Laser)", showtime="11:00 PM
     payload = {
         "message": {
             "topic": FCM_TOPIC,
-            "notification": {
-                "title": f"🚨 [LIVE ALARM TEST] {cinema}",
-                "body": f"Avengers: Doomsday • {showtime} • {format_type}",
-            },
             "data": {
                 "cinema": cinema,
                 "showtime": showtime,
@@ -39,10 +35,6 @@ def send_test_alert(cinema="Casino Cinemas (Pure RGB Laser)", showtime="11:00 PM
             },
             "android": {
                 "priority": "HIGH",
-                "notification": {
-                    "channel_id": "doomsday_alarm_v6",
-                    "sound": "default",
-                },
             },
         }
     }

@@ -63,10 +63,6 @@ def simulate_drop(cinema="PVR INOX: Luxe (Phoenix MarketCity)", showtime="06:00 
         fcm_payload = {
             "message": {
                 "topic": FCM_TOPIC,
-                "notification": {
-                    "title": f"🚨 [FDFS TICKET DROP] {cinema}",
-                    "body": f"Avengers: Doomsday • {showtime} ({fmt}) • 142 seats left!",
-                },
                 "data": {
                     "cinema": cinema,
                     "showtime": showtime,
@@ -76,10 +72,6 @@ def simulate_drop(cinema="PVR INOX: Luxe (Phoenix MarketCity)", showtime="06:00 
                 },
                 "android": {
                     "priority": "HIGH",
-                    "notification": {
-                        "channel_id": "doomsday_alarm_v6",
-                        "sound": "default",
-                    },
                 },
             }
         }

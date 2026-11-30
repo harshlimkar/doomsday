@@ -114,12 +114,10 @@ def save_booking(db: firestore.Client, booking: dict) -> None:
 # ── FCM notification ──────────────────────────────────────────────────────────
 
 def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: str = "") -> None:
-    body = f"{cinema} • {showtime} • {language} {fmt}"
+    # Use data-only payload with priority='high' so Android OS delivers directly
+    # to DoomsdayFirebaseMessagingService.onMessageReceived (even when phone is locked/app killed)
+    # and prevents Android OS from suppressing the loud siren alarm.
     message = messaging.Message(
-        notification=messaging.Notification(
-            title="🎬 Avengers: Doomsday – Tickets Available!",
-            body=body,
-        ),
         data={
             "cinema": cinema,
             "showtime": showtime,
@@ -129,10 +127,6 @@ def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: s
         },
         android=messaging.AndroidConfig(
             priority="high",
-            notification=messaging.AndroidNotification(
-                channel_id="doomsday_alarm_v6",
-                priority="max",
-            ),
         ),
         topic=FCM_TOPIC,
     )
