@@ -831,12 +831,15 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('alert_mode', mode);
     setState(() => _alertMode = mode);
+    HapticFeedback.heavyImpact();
     if (!kIsWeb) {
       try {
         await _alarmChannel.invokeMethod('setAlertMode', {'mode': mode});
+        if (mode == 'vibrate_only' || mode == 'sound_vibrate') {
+          await _alarmChannel.invokeMethod('testVibrate');
+        }
       } catch (_) {}
     }
-    HapticFeedback.selectionClick();
   }
 
   Future<void> _checkOnboarding() async {

@@ -56,6 +56,13 @@ class AlarmPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 } catch (_: Exception) {}
                 result.success(null)
             }
+            "testVibrate" -> {
+                AlarmBroadcastReceiver.startVibration(ctx)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    AlarmBroadcastReceiver.stopVibration(ctx)
+                }, 800L)
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

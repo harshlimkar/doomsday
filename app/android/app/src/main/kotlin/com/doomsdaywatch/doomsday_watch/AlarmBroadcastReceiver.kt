@@ -32,8 +32,8 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID_SOUND   = "doomsday_alarm_sound_v3"
-        const val CHANNEL_ID_VIBRATE = "doomsday_alarm_vibrate_v3"
+        const val CHANNEL_ID_SOUND   = "doomsday_alarm_sound_v4"
+        const val CHANNEL_ID_VIBRATE = "doomsday_alarm_vibrate_v4"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
@@ -41,6 +41,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private var mediaPlayer: MediaPlayer? = null
         private var fallbackRingtone: Ringtone? = null
         private var wakeLock: PowerManager.WakeLock? = null
+        private var activeVibrator: Vibrator? = null
         private var isVibrating = false
 
         fun isPlaying(): Boolean {
@@ -81,6 +82,92 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             }
 
             return "vibrate_only"
+        }
+
+        fun getVibrator(context: Context): Vibrator? {
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator ?: (context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to get Vibrator service", e)
+                null
+            }
+        }
+
+        fun startVibration(context: Context) {
+            isVibrating = true
+            try {
+                val vibrator = getVibrator(context) ?: return
+                activeVibrator = vibrator
+
+                if (!vibrator.hasVibrator()) {
+                    Log.w(TAG, "Device reports hasVibrator() == false")
+                    return
+                }
+
+                // Pattern: 0ms delay, 800ms buzz, 300ms pause, 800ms buzz, 300ms pause, repeat from index 0
+                val pattern = longArrayOf(0, 800, 300, 800, 300)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // Android 13+ (API 33+)
+                    val vibrationAttributes = android.os.VibrationAttributes.Builder()
+                        .setUsage(android.os.VibrationAttributes.USAGE_ALARM)
+                        .build()
+                    val effect = VibrationEffect.createWaveform(pattern, 0)
+                    vibrator.vibrate(effect, vibrationAttributes)
+                    Log.i(TAG, "Triggered USAGE_ALARM continuous vibration on Android 13+")
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    // Android 8.0 to Android 12 (API 26 to 32)
+                    val audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val effect = VibrationEffect.createWaveform(pattern, 0)
+                    vibrator.vibrate(effect, audioAttributes)
+                    Log.i(TAG, "Triggered USAGE_ALARM continuous vibration on Android 8.0-12")
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(pattern, 0)
+                    Log.i(TAG, "Triggered legacy repeating vibration")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start continuous vibration, attempting fallback", e)
+                try {
+                    @Suppress("DEPRECATION")
+                    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(longArrayOf(0, 800, 300, 800, 300), 0)
+                } catch (e2: Exception) {
+                    Log.e(TAG, "Fallback vibration also failed", e2)
+                }
+            }
+        }
+
+        fun stopVibration(context: Context) {
+            isVibrating = false
+            try {
+                activeVibrator?.cancel()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error cancelling active vibrator", e)
+            }
+            activeVibrator = null
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator?.cancel()
+                }
+            } catch (_: Exception) {}
+            try {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                @Suppress("DEPRECATION")
+                v?.cancel()
+            } catch (_: Exception) {}
         }
 
         /** Schedule the repeating alarm and trigger alert according to user's saved preference. */
@@ -151,19 +238,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             fallbackRingtone = null
 
             // 2. Stop Vibrator
-            isVibrating = false
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                    vm?.defaultVibrator?.cancel()
-                } else {
-                    @Suppress("DEPRECATION")
-                    val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                    v?.cancel()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error stopping vibrator", e)
-            }
+            stopVibration(context)
 
             // 3. Release WakeLock
             try {
@@ -264,27 +339,9 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 
             // C. Vibrate continuously (ONLY if vibration enabled for this mode)
             if (shouldVibrate) {
-                isVibrating = true
-                try {
-                    val pattern = longArrayOf(0, 800, 300, 800, 300)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                        vm?.defaultVibrator?.vibrate(
-                            VibrationEffect.createWaveform(pattern, 0)
-                        )
-                    } else {
-                        @Suppress("DEPRECATION")
-                        val v = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            v?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-                        } else {
-                            @Suppress("DEPRECATION")
-                            v?.vibrate(pattern, 0)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to vibrate", e)
-                }
+                startVibration(context)
+            } else {
+                stopVibration(context)
             }
 
             // D. Audio Siren Playback (ONLY if user chose sound_vibrate or sound_only)
@@ -366,6 +423,15 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+                // Clean up any legacy v3 channels
+                try {
+                    nm.deleteNotificationChannel("doomsday_alarm_v3")
+                    nm.deleteNotificationChannel("doomsday_alarm_sound_v3")
+                    nm.deleteNotificationChannel("doomsday_alarm_vibrate_v3")
+                } catch (_: Exception) {}
+
+                val pattern = longArrayOf(0, 800, 300, 800, 300)
+
                 // Sound Channel: audio handled by controlled MediaPlayer
                 if (nm.getNotificationChannel(CHANNEL_ID_SOUND) == null) {
                     val chSound = NotificationChannel(
@@ -375,7 +441,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                     ).apply {
                         description = "Alerts with loud X-Men siren sound and vibration"
                         enableVibration(true)
-                        vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
+                        vibrationPattern = pattern
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                         setBypassDnd(true)
                         setSound(null, null)
@@ -392,7 +458,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                     ).apply {
                         description = "Discreet alerts with vibration only, zero sound"
                         enableVibration(true)
-                        vibrationPattern = longArrayOf(0, 800, 300, 800, 300)
+                        vibrationPattern = pattern
                         lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
                         setBypassDnd(true)
                         setSound(null, null)
@@ -409,9 +475,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             val format = formatArg ?: prefs.getString("alert_format", null) ?: ""
             val alertMode = getResolvedAlertMode(context)
 
+            val shouldVibrate = (alertMode == "sound_vibrate" || alertMode == "vibrate_only")
             val isVibrateOnly = (alertMode == "vibrate_only")
             val channelId = if (isVibrateOnly) CHANNEL_ID_VIBRATE else CHANNEL_ID_SOUND
             val stopActionText = if (isVibrateOnly) "STOP VIBRATION" else "STOP ALARM"
+
+            val pattern = longArrayOf(0, 800, 300, 800, 300)
 
             val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_STOP
@@ -447,10 +516,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 .setContentIntent(openPi)
                 .setFullScreenIntent(openPi, true)
                 .addAction(android.R.drawable.ic_media_pause, stopActionText, stopPi)
+                .setSound(null)
 
-            // Strictly enforce silent notification if user picked Vibrate Only!
-            if (isVibrateOnly) {
-                builder.setSilent(true)
+            if (shouldVibrate) {
+                builder.setVibrate(pattern)
+            } else {
+                builder.setVibrate(longArrayOf(0))
             }
 
             val notif = builder.build()
