@@ -22,7 +22,7 @@ import androidx.core.app.NotificationCompat
 
 /**
  * Handles persistent repeating alarm, customizable per-device alert mode:
- * - "vibrate_only": Urgent continuous vibration only, zero audio
+ * - "vibrate_only": Urgent continuous vibration only, ZERO audio guaranteed
  * - "sound_vibrate": Loud X-Men siren + continuous vibration
  * - "sound_only": Loud X-Men siren at max volume without vibration
  */
@@ -32,8 +32,8 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
         private const val TAG = "AlarmBroadcastReceiver"
         const val ACTION_ALARM = "com.doomsdaywatch.ACTION_ALARM"
         const val ACTION_STOP  = "com.doomsdaywatch.ACTION_STOP"
-        const val CHANNEL_ID_SOUND   = "doomsday_alarm_sound_v2"
-        const val CHANNEL_ID_VIBRATE = "doomsday_alarm_vibrate_v2"
+        const val CHANNEL_ID_SOUND   = "doomsday_alarm_sound_v3"
+        const val CHANNEL_ID_VIBRATE = "doomsday_alarm_vibrate_v3"
         const val NOTIF_ID     = 1001
         const val REQUEST_CODE = 42
         private const val INTERVAL_MS = 30_000L   // 30 seconds
@@ -49,6 +49,38 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 false
             }
+        }
+
+        /**
+         * Resolves the alert mode with 100% precision by inspecting both
+         * Flutter's SharedPreferences and Android's native preferences.
+         */
+        fun getResolvedAlertMode(context: Context): String {
+            // 1. Check Flutter's SharedPreferences (where the user's UI selection is written directly)
+            try {
+                val flutterPrefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                val flutterMode = flutterPrefs.getString("flutter.alert_mode", null)
+                if (!flutterMode.isNullOrEmpty()) {
+                    Log.d(TAG, "getResolvedAlertMode: found '$flutterMode' in FlutterSharedPreferences")
+                    return flutterMode
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error reading FlutterSharedPreferences: $e")
+            }
+
+            // 2. Check native doomsday_prefs
+            try {
+                val nativePrefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
+                val nativeMode = nativePrefs.getString("alert_mode", null)
+                if (!nativeMode.isNullOrEmpty()) {
+                    Log.d(TAG, "getResolvedAlertMode: found '$nativeMode' in doomsday_prefs")
+                    return nativeMode
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error reading doomsday_prefs: $e")
+            }
+
+            return "vibrate_only"
         }
 
         /** Schedule the repeating alarm and trigger alert according to user's saved preference. */
@@ -179,12 +211,12 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 prefs.edit().putBoolean("alarm_active", true).apply()
             } catch (_: Exception) {}
 
-            // Strictly read user's saved customized preference!
-            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
-            val shouldVibrate = alertMode == "sound_vibrate" || alertMode == "vibrate_only"
-            val shouldPlayAudio = alertMode == "sound_vibrate" || alertMode == "sound_only"
+            // Strictly read user's saved customized preference via getResolvedAlertMode!
+            val alertMode = getResolvedAlertMode(context)
+            val shouldVibrate = (alertMode == "sound_vibrate" || alertMode == "vibrate_only")
+            val shouldPlayAudio = (alertMode == "sound_vibrate" || alertMode == "sound_only")
 
-            Log.d(TAG, "playAlarm triggered. Alert mode: $alertMode (shouldVibrate=$shouldVibrate, shouldPlayAudio=$shouldPlayAudio)")
+            Log.i(TAG, "===> playAlarm triggered! AlertMode: '$alertMode' | shouldVibrate=$shouldVibrate | shouldPlayAudio=$shouldPlayAudio")
 
             // A. Acquire wake lock to wake screen if phone is locked
             try {
@@ -204,8 +236,23 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 Log.e(TAG, "Failed to acquire WakeLock", e)
             }
 
-            // B. Ensure alarm audio stream has audible volume (ONLY if audio enabled)
-            if (shouldPlayAudio) {
+            // B. If audio is disabled, FORCE SILENCE and return immediately
+            if (!shouldPlayAudio) {
+                Log.i(TAG, "Audio is disabled for mode '$alertMode'. STRICTLY MUTING ALL AUDIO.")
+                try {
+                    mediaPlayer?.let {
+                        if (it.isPlaying) it.stop()
+                        it.reset()
+                        it.release()
+                    }
+                } catch (_: Exception) {}
+                mediaPlayer = null
+                try {
+                    fallbackRingtone?.stop()
+                } catch (_: Exception) {}
+                fallbackRingtone = null
+            } else {
+                // Audio IS enabled: set volume to max
                 try {
                     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
@@ -312,8 +359,6 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                         Log.e(TAG, "Ringtone fallback failed: $e3")
                     }
                 }
-            } else {
-                Log.d(TAG, "User selected vibrate_only mode — completely skipping audio playback.")
             }
         }
 
@@ -362,10 +407,11 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             val cinema = cinemaArg ?: prefs.getString("alert_cinema", null) ?: "Chennai Cinemas"
             val showtime = showtimeArg ?: prefs.getString("alert_showtime", null) ?: ""
             val format = formatArg ?: prefs.getString("alert_format", null) ?: ""
-            val alertMode = prefs.getString("alert_mode", "vibrate_only") ?: "vibrate_only"
+            val alertMode = getResolvedAlertMode(context)
 
-            val channelId = if (alertMode == "vibrate_only") CHANNEL_ID_VIBRATE else CHANNEL_ID_SOUND
-            val stopActionText = if (alertMode == "vibrate_only") "STOP VIBRATION" else "STOP ALARM"
+            val isVibrateOnly = (alertMode == "vibrate_only")
+            val channelId = if (isVibrateOnly) CHANNEL_ID_VIBRATE else CHANNEL_ID_SOUND
+            val stopActionText = if (isVibrateOnly) "STOP VIBRATION" else "STOP ALARM"
 
             val stopIntent = Intent(context, AlarmBroadcastReceiver::class.java).apply {
                 action = ACTION_STOP
@@ -389,7 +435,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             val titleText = "🚨 NEW TICKET OPEN: $cinema"
             val contentText = if (showtime.isNotEmpty()) "Showtime: $showtime ($format) — Just opened! Tap to book now!" else "New tickets detected! Tap to open, STOP to silence."
 
-            val notif = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle(titleText)
                 .setContentText(contentText)
@@ -401,8 +447,13 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
                 .setContentIntent(openPi)
                 .setFullScreenIntent(openPi, true)
                 .addAction(android.R.drawable.ic_media_pause, stopActionText, stopPi)
-                .build()
 
+            // Strictly enforce silent notification if user picked Vibrate Only!
+            if (isVibrateOnly) {
+                builder.setSilent(true)
+            }
+
+            val notif = builder.build()
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, notif)
         }
