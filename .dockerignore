@@ -4,3 +4,5 @@ app/
 download-website/
 FINAL_RELEASE/
 *.md
+*serviceAccountKey*.json
+*.key.json

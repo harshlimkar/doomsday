@@ -64,6 +64,21 @@ def _refresh_firebase_cli_token() -> None:
 
 
 def get_token(force_refresh: bool = False) -> str:
+    # 0. Local Service Account JSON (never expires like CLI OAuth)
+    sa_candidates = [
+        os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", ""),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "serviceAccountKey.json"),
+        "serviceAccountKey.json",
+    ]
+    for sa_path in sa_candidates:
+        if sa_path and os.path.exists(sa_path):
+            try:
+                from firebase_admin import credentials
+                cred = credentials.Certificate(sa_path)
+                return cred.get_access_token().access_token
+            except Exception as e:
+                log.warning("Service account token fetch failed (%s): %s", sa_path, e)
+
     # 1. Environment variable (e.g. CI/CD or cloud runner)
     env_token = os.environ.get("FIREBASE_ACCESS_TOKEN") or os.environ.get("FIREBASE_TOKEN")
     if env_token:

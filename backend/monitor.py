@@ -23,7 +23,7 @@ import httpx
 from bs4 import BeautifulSoup
 from google.cloud import firestore
 import firebase_admin
-from firebase_admin import credentials, messaging
+from firebase_admin import credentials, messaging, firestore as fb_firestore
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -127,6 +127,16 @@ def _parse_service_account_env() -> Optional[dict]:
         sa_dict["private_key"] = sa_dict["private_key"].replace("\\n", "\n")
     return sa_dict
 
+def _resolve_service_account_file() -> Optional[str]:
+    candidates = [
+        SERVICE_ACCOUNT_FILE,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "serviceAccountKey.json"),
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
 def init_firebase() -> Optional[firestore.Client]:
     global _fb_app, _use_rest, _auth_mode
 
@@ -138,18 +148,19 @@ def init_firebase() -> Optional[firestore.Client]:
             cred = credentials.Certificate(sa_dict)
             _fb_app = firebase_admin.initialize_app(cred)
             _auth_mode = "service_account_env"
-            return firestore.Client(project=sa_dict.get("project_id", PROJECT_ID))
+            return fb_firestore.client()
     except Exception as e:
         log.warning("FIREBASE_SERVICE_ACCOUNT_JSON auth failed: %s", e)
 
     # 2. Local service account JSON file (or Render secret file)
-    if os.path.exists(SERVICE_ACCOUNT_FILE):
+    sa_file = _resolve_service_account_file()
+    if sa_file:
         try:
-            log.info("Authenticating Firebase via service account key file: %s", SERVICE_ACCOUNT_FILE)
-            cred = credentials.Certificate(SERVICE_ACCOUNT_FILE)
+            log.info("Authenticating Firebase via service account key file: %s", sa_file)
+            cred = credentials.Certificate(sa_file)
             _fb_app = firebase_admin.initialize_app(cred)
             _auth_mode = "service_account_file"
-            return firestore.Client(project=PROJECT_ID)
+            return fb_firestore.client()
         except Exception as e:
             log.warning("Service account auth failed: %s", e)
 
@@ -159,7 +170,7 @@ def init_firebase() -> Optional[firestore.Client]:
             log.info("Attempting Application Default Credentials (GCP VM metadata)...")
             _fb_app = firebase_admin.initialize_app()
             _auth_mode = "gcp_adc"
-            return firestore.Client(project=PROJECT_ID)
+            return fb_firestore.client()
         except Exception:
             pass
 
