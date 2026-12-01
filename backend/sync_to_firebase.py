@@ -8,6 +8,9 @@ import os
 import hashlib
 import json
 import logging
+import shutil
+import subprocess
+import time
 from datetime import datetime, timezone
 import httpx
 from bs4 import BeautifulSoup
@@ -42,7 +45,25 @@ def make_doc_id(platform: str, cinema: str, date: str, showtime: str, language: 
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
 
-def get_token() -> str:
+def _refresh_firebase_cli_token() -> None:
+    """Invoke `firebase projects:list` to refresh the cached OAuth access token."""
+    fb_cmd = shutil.which("firebase") or shutil.which("firebase.cmd")
+    if not fb_cmd:
+        return
+    try:
+        log.info("Firebase CLI OAuth token expired/missing; refreshing via Firebase CLI...")
+        subprocess.run(
+            [fb_cmd, "projects:list"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+            check=False,
+        )
+    except Exception as e:
+        log.warning("Could not refresh Firebase CLI token automatically: %s", e)
+
+
+def get_token(force_refresh: bool = False) -> str:
     # 1. Environment variable (e.g. CI/CD or cloud runner)
     env_token = os.environ.get("FIREBASE_ACCESS_TOKEN") or os.environ.get("FIREBASE_TOKEN")
     if env_token:
@@ -59,7 +80,15 @@ def get_token() -> str:
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-                tok = cfg.get("tokens", {}).get("access_token")
+                tokens = cfg.get("tokens", {})
+                tok = tokens.get("access_token")
+                expires_at = tokens.get("expires_at", 0)
+                is_expired = bool(expires_at and (time.time() * 1000) >= (expires_at - 60_000))
+                if force_refresh or is_expired or not tok:
+                    _refresh_firebase_cli_token()
+                    with open(path, "r", encoding="utf-8") as f:
+                        cfg = json.load(f)
+                    tok = cfg.get("tokens", {}).get("access_token")
                 if tok:
                     return tok
             except Exception:

@@ -8,10 +8,13 @@ BookMyShow: NOT monitored – no authorized public API/feed available.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import os
+import shutil
+import subprocess
 import time
 from datetime import datetime, timezone
 from typing import Optional
@@ -59,8 +62,24 @@ SERVICE_ACCOUNT_FILE = os.environ.get(
 
 _fb_app: Optional[firebase_admin.App] = None
 _use_rest: bool = False
+_auth_mode: str = "unauthenticated"
 
-def get_cli_token() -> str:
+def _refresh_cli_token() -> None:
+    fb_cmd = shutil.which("firebase") or shutil.which("firebase.cmd")
+    if not fb_cmd:
+        return
+    try:
+        subprocess.run(
+            [fb_cmd, "projects:list"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+            check=False,
+        )
+    except Exception:
+        pass
+
+def get_cli_token(force_refresh: bool = False) -> str:
     env_token = os.environ.get("FIREBASE_ACCESS_TOKEN") or os.environ.get("FIREBASE_TOKEN")
     if env_token:
         return env_token.strip()
@@ -74,27 +93,54 @@ def get_cli_token() -> str:
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
-                tok = cfg.get("tokens", {}).get("access_token")
+                tokens = cfg.get("tokens", {})
+                tok = tokens.get("access_token")
+                expires_at = tokens.get("expires_at", 0)
+                is_expired = bool(expires_at and (time.time() * 1000) >= (expires_at - 60_000))
+                if force_refresh or is_expired or not tok:
+                    _refresh_cli_token()
+                    with open(path, "r", encoding="utf-8") as f:
+                        cfg = json.load(f)
+                    tok = cfg.get("tokens", {}).get("access_token")
                 if tok:
                     return tok
             except Exception:
                 pass
     return ""
 
-def init_firebase() -> Optional[firestore.Client]:
-    global _fb_app, _use_rest
-
-    # 1. Direct JSON string from environment variable (ideal for Render / Cloud hosting)
-    raw_sa_json = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON") or os.environ.get("SERVICE_ACCOUNT_JSON")
-    if raw_sa_json:
+def _parse_service_account_env() -> Optional[dict]:
+    raw = (
+        os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON")
+        or os.environ.get("SERVICE_ACCOUNT_JSON")
+        or os.environ.get("FIREBASE_SERVICE_ACCOUNT_BASE64")
+        or ""
+    ).strip()
+    if not raw:
+        return None
+    if not raw.startswith("{"):
         try:
+            raw = base64.b64decode(raw).decode("utf-8")
+        except Exception:
+            pass
+    sa_dict = json.loads(raw)
+    if "private_key" in sa_dict and isinstance(sa_dict["private_key"], str):
+        sa_dict["private_key"] = sa_dict["private_key"].replace("\\n", "\n")
+    return sa_dict
+
+def init_firebase() -> Optional[firestore.Client]:
+    global _fb_app, _use_rest, _auth_mode
+
+    # 1. Direct JSON / Base64 string from environment variable (ideal for Render / Cloud hosting)
+    try:
+        sa_dict = _parse_service_account_env()
+        if sa_dict:
             log.info("Authenticating Firebase via FIREBASE_SERVICE_ACCOUNT_JSON environment variable.")
-            sa_dict = json.loads(raw_sa_json)
             cred = credentials.Certificate(sa_dict)
             _fb_app = firebase_admin.initialize_app(cred)
+            _auth_mode = "service_account_env"
             return firestore.Client(project=sa_dict.get("project_id", PROJECT_ID))
-        except Exception as e:
-            log.warning("FIREBASE_SERVICE_ACCOUNT_JSON auth failed: %s", e)
+    except Exception as e:
+        log.warning("FIREBASE_SERVICE_ACCOUNT_JSON auth failed: %s", e)
 
     # 2. Local service account JSON file (or Render secret file)
     if os.path.exists(SERVICE_ACCOUNT_FILE):
@@ -102,6 +148,7 @@ def init_firebase() -> Optional[firestore.Client]:
             log.info("Authenticating Firebase via service account key file: %s", SERVICE_ACCOUNT_FILE)
             cred = credentials.Certificate(SERVICE_ACCOUNT_FILE)
             _fb_app = firebase_admin.initialize_app(cred)
+            _auth_mode = "service_account_file"
             return firestore.Client(project=PROJECT_ID)
         except Exception as e:
             log.warning("Service account auth failed: %s", e)
@@ -111,12 +158,21 @@ def init_firebase() -> Optional[firestore.Client]:
         try:
             log.info("Attempting Application Default Credentials (GCP VM metadata)...")
             _fb_app = firebase_admin.initialize_app()
+            _auth_mode = "gcp_adc"
             return firestore.Client(project=PROJECT_ID)
         except Exception:
             pass
 
-    log.info("Running on local environment; using Firebase CLI OAuth token via REST engine.")
     _use_rest = True
+    if get_cli_token():
+        log.info("Running on local environment; using Firebase CLI OAuth token via REST engine.")
+        _auth_mode = "cli_rest"
+    else:
+        log.error(
+            "UNAUTHENTICATED: No FIREBASE_SERVICE_ACCOUNT_JSON, serviceAccountKey.json, or Firebase CLI token found! "
+            "Firestore writes and FCM alerts are DISABLED until configured."
+        )
+        _auth_mode = "unauthenticated"
     return None
 
 
@@ -540,8 +596,10 @@ async def handle_http_request(reader: asyncio.StreamReader, writer: asyncio.Stre
         await asyncio.wait_for(reader.read(1024), timeout=5.0)
         body = json.dumps({
             "success": True,
-            "message": "Server is healthy",
+            "message": "Server is healthy" if _auth_mode != "unauthenticated" else "Firebase authentication required (set FIREBASE_SERVICE_ACCOUNT_JSON)",
             "service": "doomsday-monitor",
+            "firebase_connected": _auth_mode != "unauthenticated",
+            "firebase_auth": _auth_mode,
             "total_seen": len(_seen_cache),
             "district": _last_poll_status.get("district", "pending"),
             "ticketradar": _last_poll_status.get("ticketradar", "pending"),
