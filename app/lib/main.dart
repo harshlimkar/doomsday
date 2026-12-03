@@ -12,6 +12,24 @@ import 'firebase_options.dart';
 import 'localization.dart';
 import 'auth_service.dart';
 
+// Top-level chronological showtime parser used by FDFS & showtime sorting
+int parseShowtimeToMinutes(String timeStr) {
+  try {
+    final clean = timeStr.trim().toUpperCase();
+    final isPm = clean.endsWith('PM');
+    final isAm = clean.endsWith('AM');
+    final digits = clean.replaceAll(RegExp(r'[^\d:]'), '').split(':');
+    if (digits.length >= 2) {
+      int h = int.parse(digits[0]);
+      int m = int.parse(digits[1]);
+      if (isPm && h < 12) h += 12;
+      if (isAm && h == 12) h = 0;
+      return h * 60 + m;
+    }
+  } catch (_) {}
+  return 9999;
+}
+
 // Direct link launcher for District & BookMyShow across Web and Mobile
 Future<void> launchBookingUrl(String url) async {
   if (url.isEmpty) return;
@@ -1359,20 +1377,7 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
 
   // Parses showtime string into minutes since midnight for strict chronological ordering
   static int parseTimeToMinutes(String timeStr) {
-    try {
-      final clean = timeStr.trim().toUpperCase();
-      final isPm = clean.endsWith('PM');
-      final isAm = clean.endsWith('AM');
-      final digits = clean.replaceAll(RegExp(r'[^\d:]'), '').split(':');
-      if (digits.length >= 2) {
-        int h = int.parse(digits[0]);
-        int m = int.parse(digits[1]);
-        if (isPm && h < 12) h += 12;
-        if (isAm && h == 12) h = 0;
-        return h * 60 + m;
-      }
-    } catch (_) {}
-    return 9999;
+    return parseShowtimeToMinutes(timeStr);
   }
 
   @override
@@ -1804,6 +1809,18 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                   child: StreamBuilder<QuerySnapshot>(
                     stream: FirebaseFirestore.instance.collection('bookings').snapshots(),
                     builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'Unable to reach live radar feed. Reconnecting automatically...',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.redAccent, fontSize: 13),
+                            ),
+                          ),
+                        );
+                      }
                       if (!snapshot.hasData) {
                         return const Center(
                           child: CircularProgressIndicator(color: Color(0xFF00E676)),
@@ -1852,12 +1869,22 @@ class _MainCinemaScreenState extends State<MainCinemaScreen> with WidgetsBinding
                         cinemaGroups.putIfAbsent(cinemaName, () => []).add(s);
                       }
 
-                      // Compute FDFS: STRICTLY morning shows before 12:00 PM sorted ascending!
+                      // Compute FDFS: morning shows (04:00 AM - 11:59 AM) filtered by active language/platform
                       final fdfsShows = rawShows.where((s) {
                         final time = s['showtime'] as String? ?? '';
                         final mins = parseTimeToMinutes(time);
-                        // Morning shows between 04:00 AM (240 mins) and 11:59 AM (719 mins)
-                        return mins >= 240 && mins < 720;
+                        if (mins < 240 || mins >= 720) return false;
+                        final langName = (s['language'] as String? ?? '').toLowerCase();
+                        final plat = (s['platform'] as String? ?? '').toLowerCase();
+                        if (_selectedLangFilter != 'all' &&
+                            !langName.contains(_selectedLangFilter.toLowerCase())) {
+                          return false;
+                        }
+                        if (_selectedPlatform != 'all' &&
+                            plat != _selectedPlatform.toLowerCase()) {
+                          return false;
+                        }
+                        return true;
                       }).toList();
 
                       // Sort chronologically (06:00 AM < 06:10 AM < 06:30 AM < 09:35 AM)
@@ -3023,6 +3050,15 @@ class AdminDashboardScreen extends StatelessWidget {
             StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance.collection('users').snapshots(),
               builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Padding(
+                    padding: EdgeInsets.all(20),
+                    child: Text(
+                      'Failed to load registered users.',
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                  );
+                }
                 if (!snapshot.hasData) {
                   return const Center(
                     child: Padding(

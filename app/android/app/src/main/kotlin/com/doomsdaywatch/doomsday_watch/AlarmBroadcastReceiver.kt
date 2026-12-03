@@ -175,6 +175,15 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
             Log.d(TAG, "schedule() called for $cinema")
             cancel(context)
 
+            try {
+                val prefs = context.getSharedPreferences("doomsday_prefs", Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                if (!cinema.isNullOrEmpty()) editor.putString("alert_cinema", cinema)
+                if (!showtime.isNullOrEmpty()) editor.putString("alert_showtime", showtime)
+                if (!format.isNullOrEmpty()) editor.putString("alert_format", format)
+                editor.apply()
+            } catch (_: Exception) {}
+
             // 1. Create channels
             createChannels(context)
 
