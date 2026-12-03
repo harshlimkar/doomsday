@@ -256,35 +256,43 @@ def is_known(db: Optional[firestore.Client], doc_id: str) -> bool:
         return False
 
 
-def save_booking(db: Optional[firestore.Client], booking: dict) -> None:
+def save_booking(db: Optional[firestore.Client], booking: dict) -> bool:
     doc_id = booking["doc_id"]
     if _use_rest or db is None:
         token = get_cli_token()
-        if token:
-            try:
-                url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/{FIRESTORE_COLLECTION}/{doc_id}"
-                headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-                fields = {
-                    "doc_id": {"stringValue": doc_id},
-                    "platform": {"stringValue": booking.get("platform", "")},
-                    "cinema": {"stringValue": booking.get("cinema", "")},
-                    "date": {"stringValue": booking.get("date", "")},
-                    "showtime": {"stringValue": booking.get("showtime", "")},
-                    "language": {"stringValue": booking.get("language", "")},
-                    "format": {"stringValue": booking.get("format", "")},
-                    "status": {"stringValue": booking.get("status", "available")},
-                    "available_seats": {"integerValue": str(booking.get("available_seats", 0))},
-                    "booking_url": {"stringValue": booking.get("booking_url", "")},
-                    "detected_at": {"stringValue": booking.get("detected_at", "")},
-                }
-                with httpx.Client(timeout=15.0) as client:
-                    client.patch(url, json={"fields": fields}, headers=headers)
-            except Exception as e:
-                log.error("Failed to save booking via REST: %s", e)
+        if not token:
+            log.warning("Skipped saving booking %s (Firebase unauthenticated).", doc_id)
+            _seen_cache.add(doc_id)
+            return False
+        try:
+            url = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents/{FIRESTORE_COLLECTION}/{doc_id}"
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            fields = {
+                "doc_id": {"stringValue": doc_id},
+                "platform": {"stringValue": booking.get("platform", "")},
+                "cinema": {"stringValue": booking.get("cinema", "")},
+                "date": {"stringValue": booking.get("date", "")},
+                "showtime": {"stringValue": booking.get("showtime", "")},
+                "language": {"stringValue": booking.get("language", "")},
+                "format": {"stringValue": booking.get("format", "")},
+                "status": {"stringValue": booking.get("status", "available")},
+                "available_seats": {"integerValue": str(booking.get("available_seats", 0))},
+                "booking_url": {"stringValue": booking.get("booking_url", "")},
+                "detected_at": {"stringValue": booking.get("detected_at", "")},
+            }
+            with httpx.Client(timeout=15.0) as client:
+                res = client.patch(url, json={"fields": fields}, headers=headers)
+                if res.status_code not in (200, 201):
+                    log.error("Failed to save booking %s via REST: HTTP %d", doc_id, res.status_code)
+                    return False
+        except Exception as e:
+            log.error("Failed to save booking via REST: %s", e)
+            return False
     else:
         db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
     _seen_cache.add(doc_id)
     log.info("Saved new booking: %s", doc_id)
+    return True
 
 
 # ── FCM notification ──────────────────────────────────────────────────────────
@@ -672,15 +680,15 @@ async def run() -> None:
             for booking in all_new_bookings:
                 doc_id = booking["doc_id"]
                 if not is_known(db, doc_id):
-                    save_booking(db, booking)
-                    send_fcm(
-                        booking["cinema"],
-                        booking["showtime"],
-                        booking["language"],
-                        booking["format"],
-                        booking.get("booking_url", ""),
-                    )
-                    new_found = True
+                    if save_booking(db, booking):
+                        send_fcm(
+                            booking["cinema"],
+                            booking["showtime"],
+                            booking["language"],
+                            booking["format"],
+                            booking.get("booking_url", ""),
+                        )
+                        new_found = True
 
             bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"
 
