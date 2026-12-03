@@ -249,10 +249,13 @@ def is_known(db: Optional[firestore.Client], doc_id: str) -> bool:
                 pass
         return False
     else:
-        doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
-        if doc.exists:
-            _seen_cache.add(doc_id)
-            return True
+        try:
+            doc = db.collection(FIRESTORE_COLLECTION).document(doc_id).get()
+            if doc.exists:
+                _seen_cache.add(doc_id)
+                return True
+        except Exception as e:
+            log.warning("Firestore is_known lookup error for %s: %s", doc_id, e)
         return False
 
 
@@ -289,7 +292,11 @@ def save_booking(db: Optional[firestore.Client], booking: dict) -> bool:
             log.error("Failed to save booking via REST: %s", e)
             return False
     else:
-        db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
+        try:
+            db.collection(FIRESTORE_COLLECTION).document(doc_id).set(booking)
+        except Exception as e:
+            log.error("Failed to save booking %s to Firestore: %s", doc_id, e)
+            return False
     _seen_cache.add(doc_id)
     log.info("Saved new booking: %s", doc_id)
     return True
@@ -348,8 +355,11 @@ def send_fcm(cinema: str, showtime: str, language: str, fmt: str, booking_url: s
             ),
             topic=FCM_TOPIC,
         )
-        response = messaging.send(message)
-        log.info("FCM sent: %s", response)
+        try:
+            response = messaging.send(message)
+            log.info("FCM sent: %s", response)
+        except Exception as e:
+            log.error("FCM send exception: %s", e)
 
 
 # ── District scraper ──────────────────────────────────────────────────────────
@@ -667,45 +677,50 @@ async def run() -> None:
     async with httpx.AsyncClient() as client:
         while True:
             start = time.monotonic()
-            now_iso = datetime.now(timezone.utc).isoformat()
+            try:
+                now_iso = datetime.now(timezone.utc).isoformat()
 
-            # 1. District.in
-            district_status, district_bookings = await check_district(client)
+                # 1. District.in
+                district_status, district_bookings = await check_district(client)
 
-            # 2. TicketRadar (aggregates BookMyShow live feeds)
-            tr_status, tr_bookings = await check_ticketradar(client)
+                # 2. TicketRadar (aggregates BookMyShow live feeds)
+                tr_status, tr_bookings = await check_ticketradar(client)
 
-            all_new_bookings = district_bookings + tr_bookings
-            new_found = False
-            for booking in all_new_bookings:
-                doc_id = booking["doc_id"]
-                if not is_known(db, doc_id):
-                    if save_booking(db, booking):
-                        send_fcm(
-                            booking["cinema"],
-                            booking["showtime"],
-                            booking["language"],
-                            booking["format"],
-                            booking.get("booking_url", ""),
-                        )
-                        new_found = True
+                all_new_bookings = district_bookings + tr_bookings
+                new_found = False
+                for booking in all_new_bookings:
+                    doc_id = booking["doc_id"]
+                    if not is_known(db, doc_id):
+                        if save_booking(db, booking):
+                            send_fcm(
+                                booking["cinema"],
+                                booking["showtime"],
+                                booking["language"],
+                                booking["format"],
+                                booking.get("booking_url", ""),
+                            )
+                            new_found = True
 
-            bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"
+                bms_status = "ok (via TicketRadar)" if tr_status == "ok" else "unsupported"
 
-            update_monitor_status(db, district_status, bms_status, tr_status, now_iso)
+                update_monitor_status(db, district_status, bms_status, tr_status, now_iso)
 
-            _last_poll_status["status"] = "healthy"
-            _last_poll_status["district"] = district_status
-            _last_poll_status["ticketradar"] = tr_status
-            _last_poll_status["last_checked"] = now_iso
-            _last_poll_status["total_seen"] = len(_seen_cache)
+                _last_poll_status["status"] = "healthy"
+                _last_poll_status["district"] = district_status
+                _last_poll_status["ticketradar"] = tr_status
+                _last_poll_status["last_checked"] = now_iso
+                _last_poll_status["total_seen"] = len(_seen_cache)
 
-            elapsed = time.monotonic() - start
-            sleep_for = max(0.0, POLL_INTERVAL_SECONDS - elapsed)
-            log.info(
-                "Cycle done in %.1fs. District=%s TicketRadar=%s new=%s. Sleeping %.0fs.",
-                elapsed, district_status, tr_status, new_found, sleep_for,
-            )
+                elapsed = time.monotonic() - start
+                sleep_for = max(0.0, POLL_INTERVAL_SECONDS - elapsed)
+                log.info(
+                    "Cycle done in %.1fs. District=%s TicketRadar=%s new=%s. Sleeping %.0fs.",
+                    elapsed, district_status, tr_status, new_found, sleep_for,
+                )
+            except Exception as exc:
+                log.error("Unexpected polling cycle error (will recover next cycle): %s", exc)
+                elapsed = time.monotonic() - start
+                sleep_for = max(0.0, POLL_INTERVAL_SECONDS - elapsed)
             await asyncio.sleep(sleep_for)
 
 

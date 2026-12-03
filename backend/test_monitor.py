@@ -1,12 +1,25 @@
+import asyncio
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, AsyncMock
 import os
 import sys
+import httpx
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from backend.monitor import make_doc_id, parse_district_showtimes, TARGET_DATE
+import backend.monitor as monitor_mod
+from backend.monitor import (
+    make_doc_id,
+    parse_district_showtimes,
+    parse_ticketradar_showtimes,
+    check_district,
+    check_ticketradar,
+    is_known,
+    save_booking,
+    POLL_INTERVAL_SECONDS,
+    TARGET_DATE,
+)
 
 
 class TestMonitorLogic(unittest.TestCase):
@@ -122,6 +135,99 @@ class TestMonitorLogic(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["cinema"], "Sathyam Cinemas")
         self.assertEqual(results[0]["showtime"], "06:30 PM")
+
+    def test_parse_ticketradar_bookmyshow(self):
+        """Tests TicketRadar BookMyShow parsing for Dec 17, languages, and formats."""
+        sample_html = """
+        <html><body>
+          <div class="cinema-card">
+            <h3>PVR INOX: Luxe</h3>
+            <span>Tamil • IMAX 3D</span>
+            <a href="https://in.bookmyshow.com/buytickets/avengers/20261217/1">06:00 AM</a>
+            <a href="https://in.bookmyshow.com/seat-layout/avengers/20261217/2">Book Now</a>
+            <a href="https://in.bookmyshow.com/buytickets/avengers/20261218/3">09:00 AM</a>
+          </div>
+          <div class="cinema-card">
+            <h3>Sathyam Cinemas</h3>
+            <span>English • PXL</span>
+            <a href="https://in.bookmyshow.com/buytickets/avengers/20261217/4">10:30 PM</a>
+          </div>
+        </body></html>
+        """
+        results = parse_ticketradar_showtimes(sample_html)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0]["platform"], "bookmyshow")
+        self.assertEqual(results[0]["cinema"], "PVR INOX: Luxe")
+        self.assertEqual(results[0]["language"], "Tamil")
+        self.assertEqual(results[0]["format"], "IMAX 3D")
+        self.assertEqual(results[0]["showtime"], "06:00 AM")
+        self.assertEqual(results[1]["language"], "English")
+        self.assertEqual(results[1]["format"], "PXL")
+        self.assertEqual(results[1]["showtime"], "10:30 PM")
+
+    def test_poll_interval_is_30s(self):
+        """Verifies 30-second monitoring cadence."""
+        self.assertEqual(POLL_INTERVAL_SECONDS, 30)
+
+    def test_save_and_duplicate_suppression_real_functions(self):
+        """Verifies real save_booking and is_known prevent duplicate writes/alerts."""
+        monitor_mod._seen_cache.clear()
+        monitor_mod._use_rest = False
+        mock_db = MagicMock()
+        missing_doc = MagicMock()
+        missing_doc.exists = False
+        mock_db.collection().document().get.return_value = missing_doc
+
+        booking = {
+            "doc_id": "abc123unit",
+            "platform": "district",
+            "cinema": "Test Cinema",
+            "date": TARGET_DATE,
+            "showtime": "06:00 AM",
+            "language": "English",
+            "format": "IMAX",
+        }
+        self.assertFalse(is_known(mock_db, "abc123unit"))
+        self.assertTrue(save_booking(mock_db, booking))
+        self.assertTrue(is_known(mock_db, "abc123unit"))
+        mock_db.collection().document().set.assert_called_once_with(booking)
+
+    def test_network_error_and_rate_limit_recovery(self):
+        """Verifies scrapers survive HTTP 429/403/RequestError and recover on HTTP 200."""
+        async def run_scenario():
+            mock_client = MagicMock()
+            resp_429 = MagicMock(status_code=429, text="")
+            resp_200 = MagicMock(
+                status_code=200,
+                text='<div class="venue-info" data-venue-name="Rohini"><div class="showtime" data-show-time="06:00 AM">06:00 AM</div></div>',
+            )
+            # First call fails with RequestError on URL 1 and HTTP 429 on URL 2; second cycle recovers
+            mock_client.get = AsyncMock(
+                side_effect=[
+                    httpx.ConnectError("network down"),
+                    resp_429,
+                    resp_200,
+                    resp_200,
+                ]
+            )
+            status1, res1 = await check_district(mock_client)
+            self.assertEqual(status1, "error")
+            self.assertEqual(res1, [])
+
+            status2, res2 = await check_district(mock_client)
+            self.assertEqual(status2, "ok")
+            self.assertEqual(len(res2), 2)
+
+            # TicketRadar HTTP 500 -> error, then HTTP 200 -> ok
+            tr_500 = MagicMock(status_code=500, text="err")
+            tr_200 = MagicMock(status_code=200, text="<html></html>")
+            mock_client.get = AsyncMock(side_effect=[tr_500, tr_200])
+            tr_s1, tr_r1 = await check_ticketradar(mock_client)
+            self.assertEqual((tr_s1, tr_r1), ("error", []))
+            tr_s2, tr_r2 = await check_ticketradar(mock_client)
+            self.assertEqual((tr_s2, tr_r2), ("ok", []))
+
+        asyncio.run(run_scenario())
 
 
 if __name__ == "__main__":
