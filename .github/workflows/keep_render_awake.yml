@@ -1,0 +1,16 @@
+name: Keep Render Monitor Awake
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-render:
+    name: Ping Render /health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake / Keep Render Alive
+        run: |
+          curl -fsS --max-time 65 --retry 2 --retry-delay 5 https://doomsday-m9kw.onrender.com/health
+          echo ""

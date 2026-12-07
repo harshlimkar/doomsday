@@ -622,7 +622,8 @@ _last_poll_status = {
 
 async def handle_http_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
-        await asyncio.wait_for(reader.read(1024), timeout=5.0)
+        raw_req = await asyncio.wait_for(reader.read(1024), timeout=5.0)
+        is_head = raw_req.lstrip().upper().startswith(b"HEAD ")
         body = json.dumps({
             "success": True,
             "message": "Server is healthy" if _auth_mode != "unauthenticated" else "Firebase authentication required (set FIREBASE_SERVICE_ACCOUNT_JSON)",
@@ -635,15 +636,15 @@ async def handle_http_request(reader: asyncio.StreamReader, writer: asyncio.Stre
             "last_checked": _last_poll_status.get("last_checked", ""),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
-        resp = (
+        body_bytes = body.encode("utf-8")
+        headers = (
             "HTTP/1.1 200 OK\r\n"
             "Content-Type: application/json\r\n"
-            f"Content-Length: {len(body.encode('utf-8'))}\r\n"
+            f"Content-Length: {len(body_bytes)}\r\n"
             "Connection: close\r\n"
             "\r\n"
-            f"{body}"
-        )
-        writer.write(resp.encode("utf-8"))
+        ).encode("utf-8")
+        writer.write(headers if is_head else headers + body_bytes)
         await writer.drain()
     except Exception:
         pass

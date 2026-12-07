@@ -1,17 +1,14 @@
-name: Doomsday Watch Remote Monitor
+name: Backend Unit Tests
 
 on:
-  schedule:
-    # Run every 5 minutes in the cloud 24/7 (Free tier)
-    - cron: '*/5 * * * *'
   workflow_dispatch:
   push:
     paths:
       - 'backend/**'
 
 jobs:
-  monitor:
-    name: Poll District & BookMyShow
+  test-backend:
+    name: Run Backend Unit Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -24,16 +21,7 @@ jobs:
           cache: 'pip'
 
       - name: Install Dependencies
-        run: |
-          pip install -r backend/requirements.txt pytest
+        run: pip install -r backend/requirements.txt
 
-      - name: Run Backend Logic Verification Tests
-        run: |
-          pytest backend/test_monitor.py -v
-
-      - name: Sync Available Tickets & Status to Firestore
-        env:
-          FIREBASE_PROJECT_ID: avengers-doomsday-mcu
-          FIREBASE_ACCESS_TOKEN: ${{ secrets.FIREBASE_ACCESS_TOKEN }}
-        run: |
-          python backend/sync_to_firebase.py
+      - name: Run Backend Verification Tests
+        run: python -m unittest -v backend/test_monitor.py
