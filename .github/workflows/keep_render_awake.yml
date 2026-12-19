@@ -9,8 +9,9 @@ jobs:
   ping-render:
     name: Ping Render /health
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
       - name: Wake / Keep Render Alive
         run: |
-          curl -fsS --max-time 65 --retry 2 --retry-delay 5 https://doomsday-m9kw.onrender.com/health
+          curl -fsS --max-time 65 --retry 12 --retry-delay 10 --retry-max-time 180 https://doomsday-m9kw.onrender.com/health
           echo ""
